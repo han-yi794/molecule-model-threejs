@@ -6106,12 +6106,29 @@ isOptimizing = false;
             if (!_instModeActive) { _bondInstActive = false; return; }
             _bondInstActive = true;
             for (const p of _bondPools.values()) p.used = 0;
+            // 2026-11-29 修复（键断裂根因）：分配槽位**之前**按需要量一次性扩容。
+            // 旧实现在分配循环里发现容量不够就 _growBondPool（其内部把 used 清零并替换
+            // mesh），扩容点之前已写入旧池的矩阵随旧 mesh 一起被丢弃，而对应圆柱的壳层
+            // 已被隐藏（layer 1，实际渲染只认实例池），加上静态几何下 updateBondGeometry
+            // 首行 early-return 永不再写、rebuild 只由 markBondsChanged 触发 → 那些键
+            // 永久不渲染。实测 2HHB：单键池扩容（2048→23957）恰好丢失前 2048 个单键圆柱。
+            const need = new Map();
+            for (const bond of bonds) {
+                const nk = _bondKindOf(bond);
+                const nc = bond.cylinders.length || (bond.coordination ? 1 : bond.type === 2 ? 2 : bond.type === 3 ? 3 : 1);
+                need.set(nk, (need.get(nk) || 0) + nc);
+            }
+            for (const [nk, nc] of need) {
+                const np = _bondPoolEnsure(nk);
+                if (np.cap < nc) _growBondPool(np, nc);
+            }
             for (const bond of bonds) {
                 const kind = _bondKindOf(bond);
                 bond._bpValid = false;
                 const p = _bondPoolEnsure(kind);
                 for (const cyl of bond.cylinders) {
                     cyl.layers.set(1);
+                    // 预扩容后理论上不会触发；保留作兜底（真触发时下次 rebuild 会整体重排）
                     if (p.used + 1 > p.cap) { _growBondPool(p, bonds.length * 2 + 16); }
                     const slot = p.used++;
                     if (!cyl.userData) cyl.userData = {};
@@ -7207,19 +7224,6 @@ isOptimizing = false;
             while (cylinders.length > offsets.length) {
                 const cyl = cylinders.pop();
                 scene.remove(cyl);
-            // InstancedMesh 双镜像：把壳变换写进对应键级池（仅大分子镜像模式）
-            if (_bondInstActive && bond._bpValid) {
-                const kind = _bondKindOf(bond);
-                const bp = _bondPools.get(kind);
-                for (let ci = 0; ci < cylinders.length; ci++) {
-                    const cyl = cylinders[ci];
-                    const uk = cyl.userData;
-                    if (!bp || !uk || uk._bpKind === undefined || uk._bpKind !== kind) { _bondPoolDirty = true; continue; }
-                    _instM4.compose(cyl.position, cyl.quaternion, cyl.scale);
-                    bp.mesh.setMatrixAt(uk._bpSlot, _instM4);
-                    bp.mesh.instanceMatrix.needsUpdate = true;
-                }
-            }
             }
 
             _tmpQuat.setFromUnitVectors(_upY, dir);
@@ -7231,6 +7235,25 @@ isOptimizing = false;
                 cyl.scale.set(radius / BOND_RADIUS, length, radius / BOND_RADIUS);
                 cyl.quaternion.copy(_tmpQuat);
                 styleCoordinationBond(bond, cyl);
+            }
+            // 2026-11-29 修复：实例矩阵同步必须放在变换循环**之后**，且走正常路径。
+            // 旧实现把这段嵌在「修剪循环」(while cylinders.length > offsets.length) 里：
+            // ① 正常不修剪时永远不写池矩阵 —— 几何变化（优化/扰动/拖拽）后键停在改动前
+            //    的位置；② 真修剪时写的是上一步的旧变换。现在每次 updateBondGeometry
+            //    都同步（首行 early-return 的静态键由 rebuildBondPools 一次性写好），
+            //    并加槽位越界保护，避免旧池残留槽位写到 count 之外的实例。
+            if (_bondInstActive && bond._bpValid) {
+                const kind = _bondKindOf(bond);
+                const bp = _bondPools.get(kind);
+                for (let ci = 0; ci < cylinders.length; ci++) {
+                    const cyl = cylinders[ci];
+                    const uk = cyl.userData;
+                    if (!bp || !uk || uk._bpKind === undefined || uk._bpKind !== kind
+                        || uk._bpSlot >= bp.mesh.count) { _bondPoolDirty = true; continue; }
+                    _instM4.compose(cyl.position, cyl.quaternion, cyl.scale);
+                    bp.mesh.setMatrixAt(uk._bpSlot, _instM4);
+                    bp.mesh.instanceMatrix.needsUpdate = true;
+                }
             }
         }
 

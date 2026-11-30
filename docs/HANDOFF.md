@@ -99,3 +99,13 @@
 | `browser-automation` | 对 `球棍模型4.html` 做 Playwright 真实鼠标 / UI 验证时 |
 | `diagnosing-bugs` | 几何不收敛、回归失败等硬 bug 排查（配合 `node probe_trace.js <seed> <example>` 单例复现） |
 | `docs-generator` | 用户要求出正式报告 / writeup 时 |
+
+## 6. 2026-11-29 键池渲染修复（血红蛋白键断裂根因 = InstancedMesh 扩容丢矩阵）
+
+- 用户报告「性能改造后生成的血红蛋白部分键发生断裂，但没有误多补氢」→ 化学完好（9058 原子 / 9206 键 / 4502 H / 4 分量 / 0 碰撞 / 0 坏键，与 eecfbb4 逐项一致）、断裂发生在分子放置之后的渲染层。
+- A/B 实测：新版本键池「单键」used=5836 vs 应有 7884，缺 **2048**（= 池初始容量 2048）；双键/芳香键池未超容量故 0 缺失；原子池同样丢 2048 实例但下一帧自愈（7010→9058）。
+- 根因 ①：`rebuildBondPools()` 在分配循环内容量不足即 `_growBondPool()`（used 清零 + 替换 mesh）→ 扩容前已写入旧池的矩阵随旧 mesh 丢弃，隐藏壳层 + 静态几何 early-return + 只由 `markBondsChanged()` 触发重建 → 永久缺键（丢的是 `bonds` 数组前 2048 个单键）。
+- 根因 ②：`updateBondGeometry` 的实例矩阵同步块嵌在修剪 while 循环内 → 正常路径不写池矩阵（几何变化后键停住）、真修剪时写旧变换。
+- 修复：键池按键级/圆柱数一次性预扩容 + 同步块移到变换循环后 + 槽位越界标脏保护。
+- 验证：逐圆柱读回槽位矩阵比对全 OK（7884+1330+657）、`perturb(0.12/0.3)` 后池矩阵 maxDev=0、全量回归绿（清单见 AGENTS.md 性能条目 2026-11-29 条）。
+- 取证用的 `__bondsHook` / `__bondPoolsHook` 只在临时副本里，**未入库**；正式调试入口是 `window.__instancing.state()`（active/bondActive/atomPools/bondPools，可直接断言「各池 used == 应有圆柱数」）。
