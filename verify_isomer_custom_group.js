@@ -105,6 +105,29 @@ const { chromium } = require('playwright');
         && a3.ethanolCH2 === true && a3.benzeneCH2 === false
         && a3.acidCarbonyl === true && a3.ethanolCarbonyl === false && a3.badQuery === false, a3);
 
+    // ============ A4 自定义基团出现次数（数量筛选用） ============
+    const a4 = await page.evaluate(() => {
+        const F = window.__isomerFilter;
+        const C = (s, q, cap) => F.countCustom(F.analyze(s), q, cap);
+        return {
+            ccoEther: C('CCOCCO', 'CCO'),
+            oEther: C('CCOCCO', 'O'),
+            isobutaneC: C('CC(C)C', 'C'),
+            isobutaneCH3: C('CC(C)C', '[CH3]'),
+            diene: C('C=CC=C', 'C=C'),
+            diolOH: C('OCCO', '-OH'),
+            naphBenzene: C('c1ccc2ccccc2c1', 'c1ccccc1'),
+            benzeneSym: C('c1ccccc1', 'c1ccccc1'),
+            cap2: C('CC(C)C', 'C', 2),
+            cap1: C('CC(C)C', 'C', 1),
+            noMatch: C('CCO', 'C#N')
+        };
+    });
+    ok('A4 自定义基团计数（对称映射去重、半键、cap 截断）',
+        a4.ccoEther === 3 && a4.oEther === 2 && a4.isobutaneC === 4 && a4.isobutaneCH3 === 3
+        && a4.diene === 2 && a4.diolOH === 2 && a4.naphBenzene === 2 && a4.benzeneSym === 1
+        && a4.cap2 === 2 && a4.cap1 === 1 && a4.noMatch === 0, a4);
+
     // ============ M 真实 UI：C2H6O ============
     const openPanel = async (formula, titleSub) => {
         await page.evaluate(() => window.__setInputPanelOpen(true));
@@ -404,6 +427,81 @@ const { chromium } = require('playwright');
             n4.custom[0] === 'CH3-' && n4.vis === 2, n4);
         await page.evaluate(() => window.__isomerFilter.set({ custom: [], groups: [], types: [], countRaw: '', mode: 'all' }));
     }
+
+    // ============ M13 自定义基团数量筛选（结果面板，真实输入） ============
+    await page.evaluate(async () => {
+        const res = await window.__fetchFormulaIsomers('C2H6O');
+        window.__showIsomerPanel('C2H6O', res.items, {});
+    });
+    await page.waitForTimeout(300);
+    await page.fill('#isomer-custom-input', 'CCO');
+    await page.click('#isomer-custom-add');
+    const mc0 = await page.evaluate(() => {
+        const row = document.getElementById('isomer-count-row');
+        const item = document.querySelector('#isomer-group-counts .isof-count-item[data-kind="c"][data-key="CCO"]');
+        const inp = item ? item.querySelector('.isof-count-input') : null;
+        return {
+            row: getComputedStyle(row).display,
+            name: item ? item.querySelector('.isof-count-name').textContent : '',
+            val: inp ? inp.value : '',
+            vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length,
+            state: window.__isomerFilter.state()
+        };
+    });
+    ok('M13 添加自定义基团 CCO → 出现数量条目（名称 + 空输入框）、1/2',
+        mc0.row !== 'none' && mc0.name === 'CCO' && mc0.val === '' && mc0.vis === 1
+        && mc0.state.custom[0] === 'CCO' && Object.keys(mc0.state.customCounts).length === 0, mc0);
+    const customCountInput = '#isomer-group-counts .isof-count-item[data-kind="c"][data-key="CCO"] .isof-count-input';
+    await page.fill(customCountInput, '2');
+    const mc1 = await page.evaluate(() => ({
+        state: window.__isomerFilter.state(),
+        badge: document.querySelector('#isomer-custom-chips .isof-custom-chip').getAttribute('data-qty'),
+        vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length,
+        status: document.getElementById('isomer-filter-status').textContent
+    }));
+    ok('M13b 自定义基团数量 2 → 0/2（乙醇只有 1 处 CCO）、chip 标注 2',
+        mc1.state.customCounts.CCO === '2' && mc1.badge === '2' && mc1.vis === 0 && mc1.status.indexOf('显示 0 / 2') >= 0, mc1);
+    await page.fill(customCountInput, '1');
+    const mc2 = await page.evaluate(() => ({
+        state: window.__isomerFilter.state(),
+        vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length
+    }));
+    ok('M13c 自定义基团数量 1 → 1/2', mc2.state.customCounts.CCO === '1' && mc2.vis === 1, mc2);
+    await page.click('#isomer-custom-chips .isof-custom-chip');
+    const mc3 = await page.evaluate(() => ({
+        state: window.__isomerFilter.state(),
+        items: document.querySelectorAll('#isomer-group-counts .isof-count-item').length,
+        row: getComputedStyle(document.getElementById('isomer-count-row')).display,
+        vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length
+    }));
+    ok('M13d 移除自定义 chip → 数量清空、条目移除、恢复 2/2',
+        mc3.state.custom.length === 0 && Object.keys(mc3.state.customCounts).length === 0
+        && mc3.items === 0 && mc3.row === 'none' && mc3.vis === 2, mc3);
+
+    // 半键 -OH 计数（set 路径 + 输入框回填）
+    const mc4 = await page.evaluate(() => {
+        window.__isomerFilter.set({ custom: ['-OH'], customCounts: { '-OH': '2' }, groups: [], types: [], countRaw: '', mode: 'all' });
+        const item = document.querySelector('#isomer-group-counts .isof-count-item[data-kind="c"]');
+        return {
+            state: window.__isomerFilter.state(),
+            badge: document.querySelector('#isomer-custom-chips .isof-custom-chip').getAttribute('data-qty'),
+            val: item ? item.querySelector('.isof-count-input').value : null,
+            vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length,
+            chip: (document.querySelector('#isomer-custom-chips .isof-custom-chip span') || {}).textContent
+        };
+    });
+    ok('M13e 半键 -OH 数量 2 → 0/2、输入框回填 2、chip 标注 2',
+        mc4.state.customCounts['-OH'] === '2' && mc4.badge === '2' && mc4.val === '2'
+        && mc4.vis === 0 && mc4.chip === '-OH', mc4);
+    const mc5 = await page.evaluate(() => {
+        window.__isomerFilter.set({ custom: ['-OH'], customCounts: { '-OH': '1' }, groups: [], types: [], countRaw: '', mode: 'all' });
+        return {
+            vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length,
+            status: document.getElementById('isomer-filter-status').textContent
+        };
+    });
+    ok('M13f 半键 -OH 数量 1 → 1/2（仅乙醇）', mc5.vis === 1 && mc5.status.indexOf('显示 1 / 2') >= 0, mc5);
+    await page.evaluate(() => window.__isomerFilter.reset());
 
     // ============ M12 手机 375×667：小键盘不超屏、键位可点 ============
     await page.setViewportSize({ width: 375, height: 667 });

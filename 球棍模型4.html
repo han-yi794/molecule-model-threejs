@@ -1270,6 +1270,41 @@
         }
         .isof-chip:hover { border-color: var(--control); color: var(--text); }
         .isof-chip.on { background: var(--active); border-color: var(--accent); color: var(--text); }
+        /* 数量约束徽标（2026-12）：数量行里填了表达式时，chip 用伪元素显示（不改 textContent / 子节点） */
+        .isof-chip[data-qty]::after {
+            content: ' · ' attr(data-qty);
+            color: var(--accent);
+            font-variant-numeric: tabular-nums;
+        }
+        .isof-chip[data-qty="!"]::after { content: ' · !'; color: var(--negative); }
+        .isof-counts { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+        .isof-count-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 1px 4px 1px 8px;
+            border-radius: var(--r-chip);
+            border: 1px solid var(--border);
+            background: var(--raised);
+            color: var(--muted);
+            font-size: var(--fs-xs);
+            line-height: 17px;
+            white-space: nowrap;
+        }
+        .isof-count-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+        .isof-count-input {
+            width: 58px;
+            height: 20px;
+            padding: 0 4px;
+            border-radius: var(--r-chip);
+            border: 1px solid var(--control);
+            background: var(--sunken);
+            color: var(--text);
+            font-size: var(--fs-xs);
+            outline: none;
+        }
+        .isof-count-input.isof-invalid { border-color: var(--negative); }
+        .isof-count-hint { color: var(--faint); font-size: var(--fs-xs); }
         #isomer-nmr-count, #isomer-pre-nmr-count {
             width: 96px;
             height: 26px;
@@ -2010,6 +2045,11 @@
                 <span class="isof-custom-hint" id="isomer-custom-hint"></span>
                 <span class="isof-custom-chips" id="isomer-custom-chips" style="display:none;"></span>
             </div>
+            <div class="isof-row" id="isomer-count-row" style="display:none;">
+                <span class="isof-cap">数量</span>
+                <span class="isof-counts" id="isomer-group-counts"></span>
+                <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
+            </div>
             <div class="isof-row">
                 <span class="isof-cap">¹H NMR</span>
                 <span>峰面积比</span>
@@ -2064,6 +2104,11 @@
                 <span class="isof-mini-btn primary" id="isomer-pre-custom-add" title="添加为筛选条件">添加</span>
                 <span class="isof-custom-hint" id="isomer-pre-custom-hint"></span>
                 <span class="isof-custom-chips" id="isomer-pre-custom-chips" style="display:none;"></span>
+            </div>
+            <div class="isof-row" id="isomer-pre-count-row" style="display:none;">
+                <span class="isof-cap">数量</span>
+                <span class="isof-counts" id="isomer-pre-group-counts"></span>
+                <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
             </div>
             <div class="isof-row">
                 <span class="isof-cap">¹H NMR</span>
@@ -12766,18 +12811,25 @@ function smilesToCondensed(smiles) {
                 const ringAtomSet = new Set();
                 rings.forEach(r => r.forEach(i => ringAtomSet.add(i)));
                 const aromCandidate = (ring) => isofRingAromCandidate(ring, atoms, orderOf, adj, ringAtomSet);
+                let aromRingCount = 0, benzeneCount = 0;
                 rings.forEach(ring => {
                     if (!aromCandidate(ring)) return;
+                    aromRingCount++;
+                    if (ring.length === 6 && ring.every(isC)) benzeneCount++;
                     ring.forEach(i => { aromMark[i] = true; });
                     ring.forEach((i, k) => {
                         const bi = bondIdx[isofBondKey(i, ring[(k + 1) % ring.length])];
                         if (bi !== undefined) aromRingBond.add(bi);
                     });
                 });
-                const hasBenzene = rings.some(r => r.length === 6 && r.every(isC) && aromCandidate(r));
 
-                // ---- 官能团 ----
+                // ---- 官能团（同时统计每个基团的出现次数，供「数量筛选」使用）----
+                // G 保持原有布尔语义（groups / groupSet 不变），GC 额外记录次数——
+                // 例如乙二醇 GC.oh=2、乙酸 GC.cooh=1、苯 GC.benzene=1 / GC.ring=1。
                 const G = Object.create(null);
+                const GC = Object.create(null);
+                ISOF_GROUP_DEFS.forEach(d => { GC[d.key] = 0; });
+                const bump = (k) => { GC[k] = (GC[k] || 0) + 1; };
                 const dblO = i => adj[i].filter(e => atoms[e.j].type === 'O' && Math.abs(e.order - 2) < 0.01);
                 const oNb = i => adj[i].filter(e => atoms[e.j].type === 'O');
                 const cNb = i => adj[i].filter(e => isC(e.j));
@@ -12786,39 +12838,42 @@ function smilesToCondensed(smiles) {
                     if (el === 'O' && hC[i] >= 1) {
                         const ohC = adj[i].filter(e => isC(e.j) && e.order < 1.9);
                         if (ohC.length) {
-                            G.oh = true;
+                            G.oh = true; bump('oh');
                             // 酚羟基：O 连在芳香环碳上；醇羟基：O 连在饱和非芳香碳上
                             // （该碳除 C–O 外全为单键——排除羧酸 C=O 与烯醇 C=C）。
-                            if (ohC.some(e => aromMark[e.j])) G.phoh = true;
-                            if (ohC.some(e => !aromMark[e.j] && dblO(e.j).length === 0 && adj[e.j].every(x => x.order < 1.9))) G.aloh = true;
+                            if (ohC.some(e => aromMark[e.j])) { G.phoh = true; bump('phoh'); }
+                            if (ohC.some(e => !aromMark[e.j] && dblO(e.j).length === 0 && adj[e.j].every(x => x.order < 1.9))) { G.aloh = true; bump('aloh'); }
                         }
                     }
                     if (isC(i) && !aromMark[i] && hC[i] >= 1 && dblO(i).length === 1) {
                         // 醛基：C(=O)H，除羰基 O 外只允许碳邻居（排除甲酰胺/甲酸酯）
-                        if (oNb(i).length === 1 && adj[i].every(e => atoms[e.j].type === 'O' ? Math.abs(e.order - 2) < 0.01 : isC(e.j))) G.ald = true;
+                        if (oNb(i).length === 1 && adj[i].every(e => atoms[e.j].type === 'O' ? Math.abs(e.order - 2) < 0.01 : isC(e.j))) { G.ald = true; bump('ald'); }
                     }
-                    if (isC(i) && dblO(i).length >= 1 && adj[i].some(e => atoms[e.j].type === 'O' && e.order < 1.9 && hC[e.j] >= 1)) G.cooh = true;
+                    if (isC(i) && dblO(i).length >= 1 && adj[i].some(e => atoms[e.j].type === 'O' && e.order < 1.9 && hC[e.j] >= 1)) { G.cooh = true; bump('cooh'); }
                     if (isC(i) && dblO(i).length >= 1 && adj[i].some(e => atoms[e.j].type === 'O' && e.order < 1.9 && hC[e.j] === 0
-                        && adj[e.j].some(e2 => isC(e2.j) && e2.order < 1.9))) G.ester = true;
-                    if (el === 'O' && !aromMark[i] && hC[i] === 0 && adj[i].length === 2 && adj[i].every(e => isC(e.j) && e.order < 1.9 && dblO(e.j).length === 0)) G.ether = true;
-                    if (isC(i) && hC[i] === 0 && oNb(i).length === 1 && Math.abs(oNb(i)[0].order - 2) < 0.01 && cNb(i).length === 2) G.ketone = true;
-                    if (el === 'N' && !aromMark[i] && hC[i] >= 1 && !adj[i].some(e => isC(e.j) && dblO(e.j).length >= 1)) G.amine = true;
-                    if (isC(i) && dblO(i).length >= 1 && adj[i].some(e => atoms[e.j].type === 'N')) G.amide = true;
-                    if (el === 'N' && dblO(i).length >= 1 && oNb(i).length >= 2) G.nitro = true;
-                    if (isC(i) && hC[i] === 3 && cNb(i).some(e => e.order < 1.9)) G.methyl = true;
-                    if (ISOF_HALOGENS.indexOf(el) >= 0) G.halogen = true;
+                        && adj[e.j].some(e2 => isC(e2.j) && e2.order < 1.9))) { G.ester = true; bump('ester'); }
+                    if (el === 'O' && !aromMark[i] && hC[i] === 0 && adj[i].length === 2 && adj[i].every(e => isC(e.j) && e.order < 1.9 && dblO(e.j).length === 0)) { G.ether = true; bump('ether'); }
+                    if (isC(i) && hC[i] === 0 && oNb(i).length === 1 && Math.abs(oNb(i)[0].order - 2) < 0.01 && cNb(i).length === 2) { G.ketone = true; bump('ketone'); }
+                    if (el === 'N' && !aromMark[i] && hC[i] >= 1 && !adj[i].some(e => isC(e.j) && dblO(e.j).length >= 1)) { G.amine = true; bump('amine'); }
+                    if (isC(i) && dblO(i).length >= 1 && adj[i].some(e => atoms[e.j].type === 'N')) { G.amide = true; bump('amide'); }
+                    if (el === 'N' && dblO(i).length >= 1 && oNb(i).length >= 2) { G.nitro = true; bump('nitro'); }
+                    if (isC(i) && hC[i] === 3 && cNb(i).some(e => e.order < 1.9)) { G.methyl = true; bump('methyl'); }
+                    if (ISOF_HALOGENS.indexOf(el) >= 0) { G.halogen = true; bump('halogen'); }
                 }
                 bonds.forEach(b => {
                     const a = b[0], c = b[1], o = b[2];
                     if (isC(a) && isC(c)) {
-                        if (o > 1.9 && o < 2.1 && !aromRingBond.has(bondIdx[isofBondKey(a, c)])) G['c=c'] = true;
-                        if (o > 2.9) G['c#c'] = true;
+                        if (o > 1.9 && o < 2.1 && !aromRingBond.has(bondIdx[isofBondKey(a, c)])) { G['c=c'] = true; bump('c=c'); }
+                        if (o > 2.9) { G['c#c'] = true; bump('c#c'); }
                     }
-                    if (o > 2.9 && ((atoms[a].type === 'C' && atoms[c].type === 'N') || (atoms[a].type === 'N' && atoms[c].type === 'C'))) G.nitrile = true;
+                    if (o > 2.9 && ((atoms[a].type === 'C' && atoms[c].type === 'N') || (atoms[a].type === 'N' && atoms[c].type === 'C'))) { G.nitrile = true; bump('nitrile'); }
                 });
-                if (aromMark.some(Boolean)) G.aromatic = true;
-                if (hasBenzene) G.benzene = true;
-                if (rings.length) G.ring = true;
+                // 芳香 / 苯环 / 环按「环的个数」计（稠环取最小环集合，避免萘的 10 元并环把环数算成 3）
+                if (aromRingCount) { G.aromatic = true; GC.aromatic = aromRingCount; }
+                else if (aromMark.some(Boolean)) { G.aromatic = true; GC.aromatic = 1; }
+                if (benzeneCount) { G.benzene = true; GC.benzene = benzeneCount; }
+                const minimalRings = rings.filter((r, ri) => !rings.some((o, oi) => oi !== ri && o.length < r.length && o.every(v => r.indexOf(v) >= 0)));
+                if (minimalRings.length) { G.ring = true; GC.ring = minimalRings.length; }
                 if (!G.ring) {
                     // >12 元大环兜底：按连通分量 E≥V 判定存在环
                     const comp = new Array(n).fill(-1);
@@ -12832,8 +12887,9 @@ function smilesToCondensed(smiles) {
                     const eCount = new Array(cc).fill(0), vCount = new Array(cc).fill(0);
                     for (let i = 0; i < n; i++) vCount[comp[i]]++;
                     bonds.forEach(b => eCount[comp[b[0]]]++);
-                    for (let c = 0; c < cc; c++) if (vCount[c] > 2 && eCount[c] >= vCount[c]) { G.ring = true; break; }
+                    for (let c = 0; c < cc; c++) if (vCount[c] > 2 && eCount[c] >= vCount[c]) { G.ring = true; GC.ring = 1; break; }
                 }
+                ISOF_GROUP_DEFS.forEach(d => { if (GC[d.key] > 0) G[d.key] = true; });
 
                 // ---- ¹H 环境等价类（Weisfeiler-Lehman 迭代精化）----
                 const canon = (arr) => {
@@ -12895,6 +12951,7 @@ function smilesToCondensed(smiles) {
                 return {
                     groups: ISOF_GROUP_DEFS.filter(d => G[d.key]).map(d => d.key),
                     groupSet: G,
+                    groupCounts: GC,
                     // 供「自定义基团」子图同构匹配使用：元素 / 芳香性 / 隐式氢 / 有效键级（芳环键归一 1.5）
                     graph: {
                         el: atoms.map(a => a.type),
@@ -13098,6 +13155,104 @@ function smilesToCondensed(smiles) {
         window.__isofCompileCustom = isofCompileCustom;
         window.__isofMatchCustom = isofMatchCustom;
 
+        // ---- 自定义基团出现次数（2026-12，数量筛选用）----
+        // 与布尔匹配同源的子图同构，但枚举全部映射并按「宿主原子集合」去重：
+        // 查询自身的对称映射（如苯环的 12 种旋转/翻折）只算 1 次出现。
+        // cap 由数量表达式的上界决定（=n 枚举到 n+1 即可判定），避免无谓枚举。
+        function isofCountCustomQuery(an, query, cap) {
+            if (!an || !an.graph || !query) return 0;
+            const g = an.graph, q = query;
+            const hn = g.el.length, qn = q.n;
+            if (!hn || qn > hn) return 0;
+            const limit = Math.max(1, Math.min(cap || 512, 2048));
+            const cand = new Array(qn);
+            for (let i = 0; i < qn; i++) {
+                const qa = q.atoms[i];
+                const need = qa.deg + (qa.open || 0);
+                const list = [];
+                for (let j = 0; j < hn; j++) {
+                    if (g.el[j] !== qa.el) continue;
+                    if (g.arom[j] !== qa.arom) continue;
+                    if (qa.hMin >= 0 && g.h[j] < qa.hMin) continue;
+                    if (g.adj[j].length < need) continue;
+                    list.push(j);
+                }
+                if (!list.length) return 0;
+                cand[i] = list;
+            }
+            const order = new Array(qn);
+            for (let i = 0; i < qn; i++) order[i] = i;
+            order.sort((a, b) => (cand[a].length - cand[b].length) || (q.adj[b].length - q.adj[a].length));
+            const map = new Int32Array(qn); map.fill(-1);
+            const used = new Uint8Array(hn);
+            const seen = new Set();
+            const gAdj = g.adj, qAdj = q.adj;
+            let budget = ISOF_CUSTOM_MATCH_BUDGET;
+            let count = 0;
+            const okAt = (qi, hj) => {
+                for (const e of qAdj[qi]) {
+                    const mj = map[e.j];
+                    if (mj < 0) continue;
+                    let found = false;
+                    for (const ge of gAdj[hj]) {
+                        if (ge.j !== mj) continue;
+                        found = true;
+                        if (Math.abs(ge.o - e.o) > 0.01) return false;
+                        break;
+                    }
+                    if (!found) return false;
+                }
+                return true;
+            };
+            const openOk = () => {
+                for (let qi = 0; qi < qn; qi++) {
+                    const op = q.atoms[qi].open || 0;
+                    if (!op) continue;
+                    const hj = map[qi];
+                    let out = 0;
+                    for (const ge of gAdj[hj]) { if (!used[ge.j]) out++; }
+                    if (out < op) return false;
+                }
+                return true;
+            };
+            const dfs = (k) => {
+                if (count >= limit) return;
+                if (k === qn) {
+                    if (!openOk()) return;
+                    const key = Array.from(map).sort((a, b) => a - b).join(',');
+                    if (!seen.has(key)) { seen.add(key); count++; }
+                    return;
+                }
+                if (--budget <= 0) return;   // 兜底：极端结构下不卡死页面
+                const qi = order[k];
+                const list = cand[qi];
+                for (let t = 0; t < list.length; t++) {
+                    const hj = list[t];
+                    if (used[hj]) continue;
+                    if (!okAt(qi, hj)) continue;
+                    map[qi] = hj; used[hj] = 1;
+                    dfs(k + 1);
+                    used[hj] = 0; map[qi] = -1;
+                    if (count >= limit) return;
+                }
+            };
+            dfs(0);
+            return count;
+        }
+        // 记忆化：键 = SMILES + 枚举上限；同一结构对象（it._an）复用。
+        function isofCountCustom(an, smiles, cap) {
+            if (!an) return 0;
+            const raw = String(smiles == null ? '' : smiles).trim();
+            if (!raw) return 0;
+            const comp = isofCompileCustom(raw);
+            if (!comp.ok) return 0;
+            const lim = Math.max(1, Math.min(cap || 512, 2048));
+            if (!an._cc) an._cc = Object.create(null);
+            const key = raw + '|' + lim;
+            if (an._cc[key] === undefined) an._cc[key] = isofCountCustomQuery(an, comp.query, lim);
+            return an._cc[key];
+        }
+
         // ---- ¹H NMR 峰面积比筛选（2026-11-28，用户需求「改为输入峰面积比（如 3:3:2:1:1）」）----
         // 输入：冒号分隔的正整数（全角冒号/空格兼容，下标数字归一），如 3:3:2:1:1、6、2:3。
         // 语义：与候选有效峰组的积分比**多重集**匹配——各自按 gcd 归一化后降序排列逐项比较
@@ -13129,8 +13284,72 @@ function smilesToCondensed(smiles) {
             return cand.every((v, i) => v === ratio.list[i]);
         }
 
+        // ---- 官能团 / 自定义基团的数量表达式（2026-12）----
+        // 留空 = 至少 1 个（沿用原布尔语义）；2 / =2 = 恰好 2 个；>2 / >=2 / <2 / <=2；
+        // 1-3 = 闭区间（前后顺序可颠倒）。全角符号、下标数字兼容。
+        // 返回：null = 不限（≥1）；{op,a,b,raw,label}；undefined = 非法（输入框标红并回退到 ≥1）。
+        const _isofCountExprCache = new Map();
+        function isofParseGroupCount(raw) {
+            const s = String(raw == null ? '' : raw).trim();
+            if (!s) return null;
+            if (_isofCountExprCache.has(s)) return _isofCountExprCache.get(s);
+            let t = normalizeFormulaDigits(s).replace(/[０-９]/g, ch => String(ch.charCodeAt(0) - 0xFF10));
+            t = t.replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/＞/g, '>').replace(/＜/g, '<')
+                 .replace(/＝/g, '=').replace(/[–—~～]/g, '-').replace(/\s+/g, '');
+            const N = '(\\d{1,3})';
+            let res = undefined, m;
+            if (t === '*' || t === '?' || t === '不限' || t === '任意') res = null;
+            else if ((m = new RegExp('^' + N + '$').exec(t))) res = { op: 'eq', a: +m[1], b: +m[1], raw: s, label: String(+m[1]) };
+            else if ((m = new RegExp('^=' + N + '$').exec(t))) res = { op: 'eq', a: +m[1], b: +m[1], raw: s, label: '= ' + (+m[1]) };
+            else if ((m = new RegExp('^>=' + N + '$').exec(t))) res = { op: 'gte', a: +m[1], b: +m[1], raw: s, label: '≥ ' + (+m[1]) };
+            else if ((m = new RegExp('^<=' + N + '$').exec(t))) res = { op: 'lte', a: +m[1], b: +m[1], raw: s, label: '≤ ' + (+m[1]) };
+            else if ((m = new RegExp('^>' + N + '$').exec(t))) res = { op: 'gt', a: +m[1], b: +m[1], raw: s, label: '> ' + (+m[1]) };
+            else if ((m = new RegExp('^<' + N + '$').exec(t))) res = { op: 'lt', a: +m[1], b: +m[1], raw: s, label: '< ' + (+m[1]) };
+            else if ((m = new RegExp('^' + N + '-' + N + '$').exec(t))) {
+                let a = +m[1], b = +m[2];
+                if (a > b) { const tmp = a; a = b; b = tmp; }
+                res = { op: 'range', a: a, b: b, raw: s, label: a + '–' + b };
+            }
+            if (_isofCountExprCache.size > 400) _isofCountExprCache.clear();
+            _isofCountExprCache.set(s, res);
+            return res;
+        }
+        function isofMatchGroupCount(expr, n) {
+            if (expr === null || expr === undefined) return (n || 0) >= 1;
+            const v = n || 0;
+            switch (expr.op) {
+                case 'eq': return v === expr.a;
+                case 'gt': return v > expr.a;
+                case 'gte': return v >= expr.a;
+                case 'lt': return v < expr.a;
+                case 'lte': return v <= expr.a;
+                case 'range': return v >= expr.a && v <= expr.b;
+            }
+            return true;
+        }
+        // 自定义基团计数枚举上限：判定表达式只需数到「上界 + 1」。
+        function isofCountCapForExpr(expr) {
+            if (!expr) return 1;
+            let need = 1;
+            if (expr.op === 'eq') need = expr.a + 1;
+            else if (expr.op === 'gt') need = expr.a + 1;
+            else if (expr.op === 'gte') need = expr.a;
+            else if (expr.op === 'lt') need = expr.a;
+            else if (expr.op === 'lte') need = expr.a + 1;
+            else if (expr.op === 'range') need = expr.b + 1;
+            return Math.max(1, Math.min(need, 2048));
+        }
+        function isofMatchCustomCount(an, smiles, expr) {
+            if (expr === null || expr === undefined) return isofMatchCustom(an, smiles);
+            return isofMatchGroupCount(expr, isofCountCustom(an, smiles, isofCountCapForExpr(expr)));
+        }
+
         // ---- 筛选状态 + 面板接线 ----
-        const _isofState = { groups: new Set(), types: new Set(), custom: [], countRaw: '', noExch: false, mode: 'all' };
+        const _isofState = {
+            groups: new Set(), types: new Set(), custom: [],
+            groupCounts: Object.create(null), customCounts: Object.create(null),
+            countRaw: '', noExch: false, mode: 'all'
+        };
         let _isofInited = false;
 
         function isofRowMatches(an, expr, state) {
@@ -13139,9 +13358,19 @@ function smilesToCondensed(smiles) {
             if (!f.groups.size && !f.types.size && !custom.length && !expr) return true;   // 无筛选条件：全部显示（含分析不可用的行）
             if (!an) return false;                                       // 有筛选条件但结构分析不可用：无法匹配
             const conds = [];
-            f.groups.forEach(k => conds.push(an.groupSet[k] === true));
+            f.groups.forEach(k => {
+                const n = an.groupCounts ? (an.groupCounts[k] || 0) : (an.groupSet[k] ? 1 : 0);
+                const raw = f.groupCounts && f.groupCounts[k];
+                const e = raw ? isofParseGroupCount(raw) : null;
+                // 非法表达式回退为「至少 1 个」（与输入框标红但筛选仍可用的一致性）
+                conds.push(e === undefined ? isofMatchGroupCount(null, n) : isofMatchGroupCount(e, n));
+            });
             f.types.forEach(k => conds.push(!!an.hTypes[k]));
-            custom.forEach(smi => conds.push(isofMatchCustom(an, smi)));
+            custom.forEach(smi => {
+                const raw = f.customCounts && f.customCounts[smi];
+                const e = raw ? isofParseGroupCount(raw) : null;
+                conds.push(e === undefined ? isofMatchCustom(an, smi) : isofMatchCustomCount(an, smi, e));
+            });
             if (expr) conds.push(isofMatchNmrRatio(expr, an, f.noExch));
             return f.mode === 'all' ? conds.every(Boolean) : conds.some(Boolean);
         }
@@ -13197,6 +13426,9 @@ function smilesToCondensed(smiles) {
             document.querySelectorAll('#isomer-group-chips .isof-chip').forEach(c => c.classList.toggle('on', _isofState.groups.has(c.dataset.key)));
             document.querySelectorAll('#isomer-nmr-types .isof-chip').forEach(c => c.classList.toggle('on', _isofState.types.has(c.dataset.key)));
             isofCustomRefresh('isomer');
+            isofSyncCountRow('isomer');
+            isofRefreshGroupChipBadges('isomer');
+            isofApplyQtyToCustomChips('isomer');
             const cnt = document.getElementById('isomer-nmr-count');
             if (cnt) { cnt.value = _isofState.countRaw; cnt.classList.toggle('isof-invalid', isofParseNmrRatio(_isofState.countRaw) === undefined); }
             const nx = document.getElementById('isomer-nmr-noexch');
@@ -13207,6 +13439,8 @@ function smilesToCondensed(smiles) {
         function isofResetFilter() {
             _isofState.groups.clear(); _isofState.types.clear();
             _isofState.custom = [];
+            _isofState.groupCounts = Object.create(null);
+            _isofState.customCounts = Object.create(null);
             _isofState.countRaw = ''; _isofState.noExch = false; _isofState.mode = 'all';
             isofCustomHint('isomer', '');
             isofSyncUI();
@@ -13252,6 +13486,9 @@ function smilesToCondensed(smiles) {
                 x.className = 'isof-chip-x';
                 x.textContent = '×';
                 chip.appendChild(t); chip.appendChild(x);
+                const qty = st.customCounts && st.customCounts[smi];
+                const ql = qty ? isofChipQtyLabel(qty) : '';
+                if (ql) chip.setAttribute('data-qty', ql); else chip.removeAttribute('data-qty');
                 chip.addEventListener('click', (e) => {
                     e.preventDefault(); e.stopPropagation();
                     isofRemoveCustom(owner, idx);
@@ -13259,6 +13496,7 @@ function smilesToCondensed(smiles) {
                 wrap.appendChild(chip);
             });
             wrap.style.display = list.length ? 'flex' : 'none';
+            isofSyncCountRow(owner);
         }
         function isofAddCustom(owner, raw) {
             const st = isofCustomState(owner);
@@ -13279,7 +13517,9 @@ function smilesToCondensed(smiles) {
         function isofRemoveCustom(owner, idx) {
             const st = isofCustomState(owner);
             if (!st.custom || idx < 0 || idx >= st.custom.length) return;
+            const smi = st.custom[idx];
             st.custom.splice(idx, 1);
+            if (st.customCounts) delete st.customCounts[smi];
             isofCustomRefresh(owner);
             if (owner === 'pre') isofPreUpdateStatus();
             else { isofUpdateRowTags(); isofApplyFilter(); }
@@ -13302,8 +13542,112 @@ function smilesToCondensed(smiles) {
             }
             isofCustomRefresh(owner);
         }
-        function isofBuildChipSet(gWrap, tWrap, state, onChange) {
+        // ---- 基团数量 UI（2026-12，用户需求「每个官能团都可以指定数量」）----
+        // 选中官能团 / 添加自定义基团后，「数量」行出现对应条目：名称 + 可选数量输入框。
+        // 留空 = 至少 1 个（沿用原布尔语义）；也支持 2 / =2 / >2 / >=2 / <2 / <=2 / 1-3。
+        // 输入即时生效：数量行按需增删条目（不整体重建，避免输入框失焦）。
+        function isofCountRowEls(owner) {
+            const pre = owner === 'pre';
+            return {
+                row: document.getElementById(pre ? 'isomer-pre-count-row' : 'isomer-count-row'),
+                wrap: document.getElementById(pre ? 'isomer-pre-group-counts' : 'isomer-group-counts')
+            };
+        }
+        function isofCountMap(state, field) {
+            if (!state[field]) state[field] = Object.create(null);
+            return state[field];
+        }
+        function isofChipQtyLabel(raw) {
+            const e = isofParseGroupCount(raw);
+            if (e === null) return '';
+            if (e === undefined) return '!';   // 非法表达式：chip 上标红色 !
+            return e.label;
+        }
+        function isofRefreshGroupChipBadges(owner) {
+            const state = isofCustomState(owner);
+            const sel = (owner === 'pre' ? '#isomer-pre-group-chips' : '#isomer-group-chips') + ' .isof-chip';
+            document.querySelectorAll(sel).forEach(chip => {
+                const raw = state.groupCounts && state.groupCounts[chip.dataset.key];
+                const label = raw ? isofChipQtyLabel(raw) : '';
+                if (label) chip.setAttribute('data-qty', label); else chip.removeAttribute('data-qty');
+            });
+        }
+        function isofApplyQtyToCustomChips(owner) {
+            const state = isofCustomState(owner);
+            const wrap = isofCustomEl(owner, 'chips');
+            if (!wrap) return;
+            Array.from(wrap.children).forEach(chip => {
+                const raw = state.customCounts && state.customCounts[chip.dataset.smiles];
+                const label = raw ? isofChipQtyLabel(raw) : '';
+                if (label) chip.setAttribute('data-qty', label); else chip.removeAttribute('data-qty');
+            });
+        }
+        function isofSyncCountRow(owner) {
+            const state = isofCustomState(owner);
+            const els = isofCountRowEls(owner);
+            const row = els.row, wrap = els.wrap;
+            if (!row || !wrap) return;
+            const entries = [];
+            ISOF_GROUP_DEFS.forEach(d => { if (state.groups.has(d.key)) entries.push({ kind: 'g', key: d.key, label: d.label }); });
+            (state.custom || []).forEach(s => entries.push({ kind: 'c', key: s, label: s }));
+            // 移除不再选中的条目
+            Array.from(wrap.children).forEach(el => {
+                if (!entries.some(en => en.kind === el.dataset.kind && en.key === el.dataset.key)) el.remove();
+            });
+            entries.forEach(en => {
+                const map = isofCountMap(state, en.kind === 'g' ? 'groupCounts' : 'customCounts');
+                let item = null;
+                for (let i = 0; i < wrap.children.length; i++) {
+                    const el = wrap.children[i];
+                    if (el.dataset.kind === en.kind && el.dataset.key === en.key) { item = el; break; }
+                }
+                if (!item) {
+                    item = document.createElement('label');
+                    item.className = 'isof-count-item';
+                    item.dataset.kind = en.kind;
+                    item.dataset.key = en.key;
+                    const name = document.createElement('span');
+                    name.className = 'isof-count-name';
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.className = 'isof-count-input';
+                    // 不用 inputmode=numeric：数量表达式还支持 > >= < <= 与区间 1-3，
+                    // 数字键盘打不出这些符号（手机端会无法输入）。
+                    input.placeholder = '≥1';
+                    input.title = '留空 = 至少 1 个；可填 2 / =2 / >2 / 1-3';
+                    input.addEventListener('mousedown', e => e.stopPropagation());
+                    input.addEventListener('click', e => e.stopPropagation());
+                    input.addEventListener('input', () => {
+                        const v = input.value;
+                        // 陷阱：状态里的数量表会被 reset / set 整体替换，闭包里不能缓存 map，
+                        // 每次输入都要按当前 state 重新取，否则写入的是旧对象（筛选读不到）。
+                        const live = isofCountMap(state, en.kind === 'g' ? 'groupCounts' : 'customCounts');
+                        if (v.trim()) live[en.key] = v; else delete live[en.key];
+                        input.classList.toggle('isof-invalid', isofParseGroupCount(v) === undefined);
+                        if (en.kind === 'g') isofRefreshGroupChipBadges(owner);
+                        else isofApplyQtyToCustomChips(owner);
+                        if (owner === 'pre') isofPreUpdateStatus();
+                        else { isofUpdateRowTags(); isofApplyFilter(); }
+                    });
+                    item.appendChild(name);
+                    item.appendChild(input);
+                    wrap.appendChild(item);
+                }
+                const nm = item.querySelector('.isof-count-name');
+                if (nm) nm.textContent = en.label;
+                if (en.kind === 'c') item.title = '自定义基团 ' + en.key;
+                const inp = item.querySelector('.isof-count-input');
+                if (inp && document.activeElement !== inp) {
+                    const want = map[en.key] || '';
+                    if (inp.value !== want) inp.value = want;
+                    inp.classList.toggle('isof-invalid', isofParseGroupCount(want) === undefined);
+                }
+            });
+            row.style.display = entries.length ? 'flex' : 'none';
+        }
+        function isofBuildChipSet(gWrap, tWrap, state, onChange, owner) {
             if (!gWrap || !tWrap || gWrap.childElementCount) return;
+            const own = owner || (state === _isofState ? 'isomer' : 'pre');
             ISOF_GROUP_DEFS.forEach(d => {
                 const chip = document.createElement('span');
                 chip.className = 'isof-chip';
@@ -13312,8 +13656,13 @@ function smilesToCondensed(smiles) {
                 chip.textContent = d.label;
                 chip.title = d.tip || '';
                 chip.addEventListener('click', () => {
-                    if (state.groups.has(d.key)) state.groups.delete(d.key); else state.groups.add(d.key);
+                    if (state.groups.has(d.key)) {
+                        state.groups.delete(d.key);
+                        if (state.groupCounts) delete state.groupCounts[d.key];
+                    } else state.groups.add(d.key);
                     chip.classList.toggle('on', state.groups.has(d.key));
+                    isofSyncCountRow(own);
+                    isofRefreshGroupChipBadges(own);
                     onChange();
                 });
                 gWrap.appendChild(chip);
@@ -13338,7 +13687,8 @@ function smilesToCondensed(smiles) {
                 document.getElementById('isomer-group-chips'),
                 document.getElementById('isomer-nmr-types'),
                 _isofState,
-                isofApplyFilter
+                isofApplyFilter,
+                'isomer'
             );
         }
         function isofInitUI() {
@@ -13361,22 +13711,30 @@ function smilesToCondensed(smiles) {
             typeKeys: ISOF_H_TYPE_DEFS.map(d => d.key),
             parseRatio: isofParseNmrRatio,
             matchRatio: isofMatchNmrRatio,
+            parseCount: isofParseGroupCount,
+            matchCount: isofMatchGroupCount,
+            countCustom: (an, smiles, cap) => isofCountCustom(an, smiles, cap),
             compileCustom: isofCompileCustom,
             matchCustom: (an, smiles) => isofMatchCustom(an, smiles),
             custom: () => (_isofState.custom || []).slice(),
             addCustom: (s) => isofAddCustom('isomer', s),
             removeCustom: (i) => isofRemoveCustom('isomer', i),
-            state: () => ({ groups: Array.from(_isofState.groups), types: Array.from(_isofState.types), custom: (_isofState.custom || []).slice(), countRaw: _isofState.countRaw, noExch: _isofState.noExch, mode: _isofState.mode }),
+            state: () => ({ groups: Array.from(_isofState.groups), types: Array.from(_isofState.types), custom: (_isofState.custom || []).slice(), groupCounts: Object.assign({}, _isofState.groupCounts), customCounts: Object.assign({}, _isofState.customCounts), countRaw: _isofState.countRaw, noExch: _isofState.noExch, mode: _isofState.mode }),
             set: (p) => {
                 if (p) {
                     if (p.groups) _isofState.groups = new Set(p.groups);
                     if (p.types) _isofState.types = new Set(p.types);
+                    if (p.groupCounts) _isofState.groupCounts = Object.assign(Object.create(null), p.groupCounts);
                     if (p.custom) {
                         _isofState.custom = [];
                         p.custom.forEach(s => {
                             const comp = isofCompileCustom(s);
                             if (comp.ok && _isofState.custom.indexOf(comp.raw) < 0) _isofState.custom.push(comp.raw);
                         });
+                    }
+                    if (p.customCounts) {
+                        _isofState.customCounts = Object.create(null);
+                        Object.keys(p.customCounts).forEach(k => { _isofState.customCounts[k] = p.customCounts[k]; });
                     }
                     if (typeof p.countRaw === 'string') _isofState.countRaw = p.countRaw;
                     if (typeof p.noExch === 'boolean') _isofState.noExch = p.noExch;
@@ -13394,7 +13752,7 @@ function smilesToCondensed(smiles) {
                     name: r.textContent,
                     vis: r.style.display !== 'none',
                     checked: !!(cb && cb.checked),
-                    an: r._an ? { groups: r._an.groups, count: r._an.count, countNoExch: r._an.countNoExch, ratio: r._an.ratio, ratioNoExch: r._an.ratioNoExch, hTypes: r._an.hTypes } : null,
+                    an: r._an ? { groups: r._an.groups, groupCounts: r._an.groupCounts, count: r._an.count, countNoExch: r._an.countNoExch, ratio: r._an.ratio, ratioNoExch: r._an.ratioNoExch, hTypes: r._an.hTypes } : null,
                 };
             }),
         };
@@ -13548,7 +13906,9 @@ function smilesToCondensed(smiles) {
         // 状态独立于结果面板的 _isofState：预筛选条件在检索阶段使用，检索完成后原样带入结果面板。
         const _isofPre = {
             formula: '', threshold: ISOF_PRESEARCH_THRESHOLD,
-            groups: new Set(), types: new Set(), custom: [], countRaw: '', noExch: false, mode: 'all',
+            groups: new Set(), types: new Set(), custom: [],
+            groupCounts: Object.create(null), customCounts: Object.create(null),
+            countRaw: '', noExch: false, mode: 'all',
             limit: 60, running: false, runId: 0, runStart: 0,
             offset: 0, scanned: 0, matches: [], seen: new Set(),
             total: 0, totalKnown: false, allCids: null, listPromise: null,
@@ -13560,7 +13920,13 @@ function smilesToCondensed(smiles) {
         let _isomerCurrentPresearch = null;
 
         function isofPreSnapshot() {
-            return { groups: Array.from(_isofPre.groups), types: Array.from(_isofPre.types), custom: (_isofPre.custom || []).slice(), countRaw: _isofPre.countRaw, noExch: _isofPre.noExch, mode: _isofPre.mode };
+            return {
+                groups: Array.from(_isofPre.groups), types: Array.from(_isofPre.types),
+                custom: (_isofPre.custom || []).slice(),
+                groupCounts: Object.assign({}, _isofPre.groupCounts || {}),
+                customCounts: Object.assign({}, _isofPre.customCounts || {}),
+                countRaw: _isofPre.countRaw, noExch: _isofPre.noExch, mode: _isofPre.mode
+            };
         }
         function isofPreLimit() {
             const sel = document.getElementById('isomer-pre-limit');
@@ -13628,6 +13994,9 @@ function smilesToCondensed(smiles) {
             document.querySelectorAll('#isomer-pre-group-chips .isof-chip').forEach(c => c.classList.toggle('on', _isofPre.groups.has(c.dataset.key)));
             document.querySelectorAll('#isomer-pre-nmr-types .isof-chip').forEach(c => c.classList.toggle('on', _isofPre.types.has(c.dataset.key)));
             isofCustomRefresh('pre');
+            isofSyncCountRow('pre');
+            isofRefreshGroupChipBadges('pre');
+            isofApplyQtyToCustomChips('pre');
             const cnt = document.getElementById('isomer-pre-nmr-count');
             if (cnt) {
                 cnt.value = _isofPre.countRaw;
@@ -13644,6 +14013,8 @@ function smilesToCondensed(smiles) {
             if (_isofPre.running) return;   // 检索中不改条件，避免前后结果语义不一致
             _isofPre.groups.clear(); _isofPre.types.clear();
             _isofPre.custom = [];
+            _isofPre.groupCounts = Object.create(null);
+            _isofPre.customCounts = Object.create(null);
             _isofPre.countRaw = ''; _isofPre.noExch = false; _isofPre.mode = 'all';
             isofCustomHint('pre', '');
             isofPreSyncUI();
@@ -13656,7 +14027,8 @@ function smilesToCondensed(smiles) {
                 document.getElementById('isomer-pre-group-chips'),
                 document.getElementById('isomer-pre-nmr-types'),
                 _isofPre,
-                () => { isofPreUpdateStatus(); }
+                () => { isofPreUpdateStatus(); },
+                'pre'
             );
             isofBindCustomUI('pre');
             const cnt = document.getElementById('isomer-pre-nmr-count');
@@ -13743,6 +14115,8 @@ function smilesToCondensed(smiles) {
             if (_isofPre.formula && _isofPre.formula !== formula) {
                 _isofPre.groups.clear(); _isofPre.types.clear();
                 _isofPre.custom = [];
+                _isofPre.groupCounts = Object.create(null);
+                _isofPre.customCounts = Object.create(null);
                 _isofPre.countRaw = ''; _isofPre.noExch = false; _isofPre.mode = 'all';
                 isofCustomHint('pre', '');
             }
@@ -13936,6 +14310,9 @@ function smilesToCondensed(smiles) {
             continue: () => continueIsomerPresearch(),
             reset: isofPreResetFilter,
             visible: () => isofElVisible(document.getElementById('isomer-pre-panel')),
+            parseCount: isofParseGroupCount,
+            matchCount: isofMatchGroupCount,
+            countCustom: (an, smiles, cap) => isofCountCustom(an, smiles, cap),
             compileCustom: isofCompileCustom,
             matchCustom: (an, smiles) => isofMatchCustom(an, smiles),
             custom: () => (_isofPre.custom || []).slice(),
@@ -13945,12 +14322,17 @@ function smilesToCondensed(smiles) {
                 if (p) {
                     if (p.groups) _isofPre.groups = new Set(p.groups);
                     if (p.types) _isofPre.types = new Set(p.types);
+                    if (p.groupCounts) _isofPre.groupCounts = Object.assign(Object.create(null), p.groupCounts);
                     if (p.custom) {
                         _isofPre.custom = [];
                         p.custom.forEach(s => {
                             const comp = isofCompileCustom(s);
                             if (comp.ok && _isofPre.custom.indexOf(comp.raw) < 0) _isofPre.custom.push(comp.raw);
                         });
+                    }
+                    if (p.customCounts) {
+                        _isofPre.customCounts = Object.create(null);
+                        Object.keys(p.customCounts).forEach(k => { _isofPre.customCounts[k] = p.customCounts[k]; });
                     }
                     if (typeof p.countRaw === 'string') _isofPre.countRaw = p.countRaw;
                     if (typeof p.noExch === 'boolean') _isofPre.noExch = p.noExch;
@@ -14503,6 +14885,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 // 用户看到的结果与筛选状态一致（可继续在此基础上收窄）。
                 _isofState.groups = new Set(opts.filter.groups || []);
                 _isofState.types = new Set(opts.filter.types || []);
+                _isofState.groupCounts = Object.assign(Object.create(null), opts.filter.groupCounts || {});
+                _isofState.customCounts = Object.create(null);
+                Object.keys(opts.filter.customCounts || {}).forEach(k => { _isofState.customCounts[k] = opts.filter.customCounts[k]; });
                 _isofState.custom = [];
                 (opts.filter.custom || []).forEach(s => {
                     const comp = isofCompileCustom(s);

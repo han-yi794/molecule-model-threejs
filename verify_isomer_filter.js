@@ -14,27 +14,27 @@ const { chromium } = require('playwright');
 
     // ============ L 分析器电池（纯函数） ============
     const battery = [
-        ['CCO',            { g: ['oh', 'methyl'], count: 3, ratio: '3:2:1', no: 2, ratioNo: '3:2', types: ['oh'] }],
-        ['COC',            { g: ['ether'], ng: ['oh'], count: 1, ratio: '6H' }],
-        ['CC=O',           { g: ['ald', 'methyl'], count: 2, ratio: '3:1', types: ['ald'] }],
+        ['CCO',            { g: ['oh', 'methyl'], gc: { oh: 1, aloh: 1, methyl: 1 }, count: 3, ratio: '3:2:1', no: 2, ratioNo: '3:2', types: ['oh'] }],
+        ['COC',            { g: ['ether'], ng: ['oh'], gc: { ether: 1, methyl: 0 }, count: 1, ratio: '6H' }],
+        ['CC=O',           { g: ['ald', 'methyl'], gc: { ald: 1, methyl: 1 }, count: 2, ratio: '3:1', types: ['ald'] }],
         ['C=O',            { g: ['ald'], count: 1, ratio: '2H', types: ['ald'] }],
-        ['CC(=O)O',        { g: ['cooh', 'oh', 'methyl'], count: 2, ratio: '3:1', no: 1, ratioNo: '3H', types: ['cooh', 'oh'] }],
-        ['CC(=O)OC',       { g: ['ester', 'methyl'], ng: ['ether', 'cooh'], count: 2, ratio: '1:1' }],
+        ['CC(=O)O',        { g: ['cooh', 'oh', 'methyl'], gc: { cooh: 1, oh: 1, methyl: 1 }, count: 2, ratio: '3:1', no: 1, ratioNo: '3H', types: ['cooh', 'oh'] }],
+        ['CC(=O)OC',       { g: ['ester', 'methyl'], ng: ['ether', 'cooh'], gc: { ester: 1, methyl: 1 }, count: 2, ratio: '1:1' }],
         ['COC=O',          { g: ['ester'], ng: ['cooh'], count: 2, ratio: '3:1', types: ['ald'] }],
-        ['CC(=O)C',        { g: ['ketone', 'methyl'], ng: ['ald'], count: 1, ratio: '6H' }],
-        ['CCN',            { g: ['amine', 'methyl'], ng: ['amide'], count: 3, types: ['nh'] }],
+        ['CC(=O)C',        { g: ['ketone', 'methyl'], ng: ['ald'], gc: { ketone: 1, methyl: 2 }, count: 1, ratio: '6H' }],
+        ['CCN',            { g: ['amine', 'methyl'], ng: ['amide'], gc: { amine: 1, methyl: 1 }, count: 3, types: ['nh'] }],
         ['CN',             { g: ['amine'], count: 2, ratio: '3:2', types: ['nh'] }],
-        ['c1ccccc1',       { g: ['benzene', 'aromatic', 'ring'], ng: ['methyl', 'c=c'], count: 1, ratio: '6H', types: ['ar'] }],
+        ['c1ccccc1',       { g: ['benzene', 'aromatic', 'ring'], ng: ['methyl', 'c=c'], gc: { benzene: 1, aromatic: 1, ring: 1 }, count: 1, ratio: '6H', types: ['ar'] }],
         ['C1=CC=CC=C1',    { g: ['benzene', 'aromatic'], ng: ['c=c'], count: 1, ratio: '6H', types: ['ar'] }],
         ['Cc1ccccc1',      { g: ['benzene', 'methyl'], count: 4, ratio: '3:2:2:1' }],
-        ['C1CCCCC1',       { g: ['ring'], ng: ['aromatic'], count: 1, ratio: '12H' }],
-        ['C=CC',           { g: ['c=c', 'methyl'], ng: ['ring'], count: 3, ratio: '2:1:3', types: ['ene'] }],
-        ['C#CC',           { g: ['c#c', 'methyl'], count: 2, ratio: '1:3', types: ['yne'] }],
-        ['ClCCl',          { g: ['halogen'], count: 1, ratio: '2H' }],
-        ['CC(=O)N',        { g: ['amide', 'methyl'], ng: ['amine', 'ketone'], count: 2, ratio: '3:2', types: ['nh'] }],
-        ['C#N',            { g: ['nitrile'], count: 1, ratio: '1H' }],
-        ['CC(C)C',         { g: ['methyl'], count: 2, ratio: '9:1' }],
-        ['CN(=O)=O',       { g: ['nitro'], ng: ['amine', 'methyl'], count: 1, ratio: '3H' }],
+        ['C1CCCCC1',       { g: ['ring'], ng: ['aromatic'], gc: { ring: 1, aromatic: 0 }, count: 1, ratio: '12H' }],
+        ['C=CC',           { g: ['c=c', 'methyl'], ng: ['ring'], gc: { 'c=c': 1, methyl: 1 }, count: 3, ratio: '2:1:3', types: ['ene'] }],
+        ['C#CC',           { g: ['c#c', 'methyl'], gc: { 'c#c': 1, methyl: 1 }, count: 2, ratio: '1:3', types: ['yne'] }],
+        ['ClCCl',          { g: ['halogen'], gc: { halogen: 2 }, count: 1, ratio: '2H' }],
+        ['CC(=O)N',        { g: ['amide', 'methyl'], ng: ['amine', 'ketone'], gc: { amide: 1, methyl: 1, amine: 0 }, count: 2, ratio: '3:2', types: ['nh'] }],
+        ['C#N',            { g: ['nitrile'], gc: { nitrile: 1 }, count: 1, ratio: '1H' }],
+        ['CC(C)C',         { g: ['methyl'], gc: { methyl: 3 }, count: 2, ratio: '9:1' }],
+        ['CN(=O)=O',       { g: ['nitro'], ng: ['amine', 'methyl'], gc: { nitro: 1, methyl: 0 }, count: 1, ratio: '3H' }],
         ['C1=CC=NC=C1',    { g: ['aromatic', 'ring'], ng: ['benzene', 'amine'], count: 3, ratio: '1:2:2', types: ['ar'] }],
         ['c1ccncc1',       { g: ['aromatic'], ng: ['benzene'], count: 3, ratio: '1:2:2', types: ['ar'] }],
         ['c1cc[nH]c1',     { g: ['aromatic'], ng: ['benzene', 'amine'], count: 3, ratio: '2:2:1', types: ['ar', 'nh'] }],
@@ -43,21 +43,21 @@ const { chromium } = require('playwright');
         ['C=CC1=CC=CC=C1', { g: ['benzene', 'c=c'], count: 5, ratio: '2:1:2:2:1', types: ['ar', 'ene'] }],
         ['O=C1C=CC(=O)C=C1', { g: ['ketone', 'c=c'], ng: ['aromatic', 'benzene'], count: 1, ratio: '4H' }],
         ['C1=COC=C1',      { g: ['aromatic'], ng: ['ether', 'c=c'], count: 2, ratio: '1:1', types: ['ar'] }],
-        ['C1=CC2=CC=CC=C2C=C1', { g: ['benzene', 'aromatic'], count: 2, ratio: '1:1' }],
-        ['c1ccc2ccccc2c1', { g: ['benzene'], count: 2, ratio: '1:1' }],
+        ['C1=CC2=CC=CC=C2C=C1', { g: ['benzene', 'aromatic'], gc: { benzene: 2, aromatic: 2, ring: 2 }, count: 2, ratio: '1:1' }],
+        ['c1ccc2ccccc2c1', { g: ['benzene'], gc: { benzene: 2, aromatic: 2, ring: 2 }, count: 2, ratio: '1:1' }],
         ['C1=CC=C(C=C1)C2=CC=CC=C2', { g: ['benzene'], count: 3, ratio: '1:2:2' }],
         ['C=C1C=CC=C1',    { g: ['ring', 'c=c'], ng: ['aromatic', 'benzene'] }],
         ['CCCC',           { g: ['methyl'], count: 2, ratio: '3:2' }],
         ['C1CC1',          { g: ['ring'], count: 1, ratio: '6H' }],
         ['FC(F)(F)F',      { g: ['halogen'], count: 0 }],
         ['CS',             { count: 2, ratio: '3:1', types: ['sh'] }],
-        ['Oc1ccccc1',      { g: ['oh', 'benzene'], count: 4, ratio: '1:2:2:1', no: 3, ratioNo: '2:2:1', types: ['ar', 'oh'] }],
+        ['Oc1ccccc1',      { g: ['oh', 'benzene'], gc: { oh: 1, phoh: 1, aloh: 0, benzene: 1, aromatic: 1, ring: 1 }, count: 4, ratio: '1:2:2:1', no: 3, ratioNo: '2:2:1', types: ['ar', 'oh'] }],
         ['CC(=O)OCC',      { g: ['ester', 'methyl'], ng: ['ether'], count: 3, ratio: '3:2:3' }],
     ];
     const bat = await page.evaluate((cases) => cases.map(([smi, exp]) => {
         let an = null, threw = null;
         try { an = window.__isomerFilter.analyze(smi); } catch (e) { threw = String(e); }
-        return { smi, exp, threw, an: an ? { groups: an.groups, count: an.count, ratio: an.ratio, countNoExch: an.countNoExch, ratioNoExch: an.ratioNoExch, hTypes: an.hTypes } : null };
+        return { smi, exp, threw, an: an ? { groups: an.groups, groupCounts: an.groupCounts, count: an.count, ratio: an.ratio, countNoExch: an.countNoExch, ratioNoExch: an.ratioNoExch, hTypes: an.hTypes } : null };
     }), battery);
     const badBat = [];
     for (const b of bat) {
@@ -67,6 +67,7 @@ const { chromium } = require('playwright');
         else {
             (e.g || []).forEach(k => { if (!a.groups.includes(k)) f.push('miss:' + k); });
             (e.ng || []).forEach(k => { if (a.groups.includes(k)) f.push('has:' + k); });
+            if (e.gc) Object.keys(e.gc).forEach(k => { const got = (a.groupCounts && a.groupCounts[k]) || 0; if (got !== e.gc[k]) f.push('gc:' + k + '=' + got + '!=' + e.gc[k]); });
             if (e.count !== undefined && a.count !== e.count) f.push('count ' + a.count + '!=' + e.count);
             if (e.ratio !== undefined && a.ratio !== e.ratio) f.push('ratio ' + a.ratio + '!=' + e.ratio);
             if (e.no !== undefined && a.countNoExch !== e.no) f.push('no ' + a.countNoExch + '!=' + e.no);
@@ -75,7 +76,7 @@ const { chromium } = require('playwright');
         }
         if (f.length) badBat.push({ smi: b.smi, f });
     }
-    ok('L1 分析器电池 ' + (battery.length - badBat.length) + '/' + battery.length, badBat.length === 0, badBat.slice(0, 6));
+    ok('L1 分析器电池 ' + (battery.length - badBat.length) + '/' + battery.length + '（含 groupCounts 计数）', badBat.length === 0, badBat.slice(0, 6));
 
     const pc = await page.evaluate(() => {
         const P = window.__isomerFilter.parseRatio;
@@ -105,6 +106,74 @@ const { chromium } = require('playwright');
         && !!pc.fw && JSON.stringify(pc.fw.list) === JSON.stringify([3, 2])
         && pc.bad === undefined && pc.bad2 === undefined && pc.zero === undefined && pc.empty === null
         && pc.m1 === true && pc.m2 === true && pc.m3 === true && pc.m4 === false && pc.m5 === false && pc.m6 === true, pc);
+
+    // ============ L3 数量表达式（留空 = ≥1；= / > / >= / < / <= / 区间） ============
+    const cntP = await page.evaluate(() => {
+        const P = window.__isomerFilter.parseCount;
+        const M = window.__isomerFilter.matchCount;
+        const d = (r) => { const e = P(r); return e === null ? 'null' : (e === undefined ? 'UNDEF' : e); };
+        return {
+            empty: d(''), star: d('*'), spaces: d('   '),
+            eq: d('2'), eqEq: d('=2'), gt: d('>2'), gte: d('>=2'), lt: d('<2'), lte: d('<=2'),
+            range: d('1-3'), rev: d('3-1'), ge: d('≥2'), le: d('≤2'),
+            sub: d('\u2082'), subRange: d('\u2082-\u2083'), fw: d('\uFF12'), fwRange: d('\uFF12-\uFF13'),
+            bad: d('abc'), bad2: d('12x'), neg: d('-1'), rangeBad: d('1-'),
+            mEq2: M(P('2'), 2), mEq3: M(P('2'), 3),
+            mGt3: M(P('>2'), 3), mGt2: M(P('>2'), 2),
+            mGte2: M(P('>=2'), 2), mLt1: M(P('<2'), 1), mLte2: M(P('<=2'), 2),
+            mRange2: M(P('1-3'), 2), mRange4: M(P('1-3'), 4),
+            mNone0: M(P(''), 0), mNone1: M(P(''), 1),
+        };
+    });
+    const isExpr = (x) => !!x && typeof x === 'object';
+    ok('L3 数量表达式解析/匹配（留空=≥1、=/>/>=/</<=、区间、全角/下标数字、非法）',
+        cntP.empty === 'null' && cntP.star === 'null' && cntP.spaces === 'null'
+        && isExpr(cntP.eq) && cntP.eq.op === 'eq' && cntP.eq.a === 2
+        && isExpr(cntP.eqEq) && cntP.eqEq.op === 'eq' && cntP.eqEq.a === 2
+        && isExpr(cntP.gt) && cntP.gt.op === 'gt' && cntP.gt.a === 2
+        && isExpr(cntP.gte) && cntP.gte.op === 'gte' && cntP.gte.a === 2
+        && isExpr(cntP.lt) && cntP.lt.op === 'lt' && cntP.lt.a === 2
+        && isExpr(cntP.lte) && cntP.lte.op === 'lte' && cntP.lte.a === 2
+        && isExpr(cntP.range) && cntP.range.op === 'range' && cntP.range.a === 1 && cntP.range.b === 3
+        && isExpr(cntP.rev) && cntP.rev.a === 1 && cntP.rev.b === 3
+        && isExpr(cntP.ge) && cntP.ge.op === 'gte' && cntP.ge.a === 2
+        && isExpr(cntP.le) && cntP.le.op === 'lte' && cntP.le.a === 2
+        && isExpr(cntP.sub) && cntP.sub.op === 'eq' && cntP.sub.a === 2
+        && isExpr(cntP.subRange) && cntP.subRange.a === 2 && cntP.subRange.b === 3
+        && isExpr(cntP.fw) && cntP.fw.op === 'eq' && cntP.fw.a === 2
+        && isExpr(cntP.fwRange) && cntP.fwRange.a === 2 && cntP.fwRange.b === 3
+        && cntP.bad === 'UNDEF' && cntP.bad2 === 'UNDEF' && cntP.neg === 'UNDEF' && cntP.rangeBad === 'UNDEF'
+        && cntP.mEq2 === true && cntP.mEq3 === false
+        && cntP.mGt3 === true && cntP.mGt2 === false && cntP.mGte2 === true
+        && cntP.mLt1 === true && cntP.mLte2 === true
+        && cntP.mRange2 === true && cntP.mRange4 === false
+        && cntP.mNone0 === false && cntP.mNone1 === true, cntP);
+
+    // ============ L4 官能团计数电池（多羟基/多甲基/稠环/多重键） ============
+    const gcBat = await page.evaluate((cases) => cases.map(([smi, exp]) => {
+        const an = window.__isomerFilter.analyze(smi);
+        const bad = [];
+        Object.keys(exp).forEach(k => {
+            const got = an && an.groupCounts ? (an.groupCounts[k] || 0) : -1;
+            if (got !== exp[k]) bad.push(k + '=' + got + '!=' + exp[k]);
+        });
+        return { smi, bad };
+    }), [
+        ['OCCO', { oh: 2, aloh: 2, phoh: 0, methyl: 0 }],
+        ['CC(=O)C', { ketone: 1, methyl: 2 }],
+        ['CCOCC', { ether: 1, methyl: 2 }],
+        ['CC(C)C', { methyl: 3 }],
+        ['ClCCl', { halogen: 2 }],
+        ['C=CC=C', { 'c=c': 2 }],
+        ['CC#N', { nitrile: 1, methyl: 1 }],
+        ['C1CC1', { ring: 1, aromatic: 0 }],
+        ['c1ccccc1', { benzene: 1, aromatic: 1, ring: 1 }],
+        ['c1ccc2ccccc2c1', { benzene: 2, aromatic: 2, ring: 2, methyl: 0 }],
+        ['Oc1ccccc1', { oh: 1, phoh: 1, aloh: 0 }],
+        ['O=C(O)C', { cooh: 1, oh: 1, ald: 0, methyl: 1 }],
+    ]);
+    const gcBad = gcBat.filter(x => x.bad.length);
+    ok('L4 官能团计数电池 ' + (gcBat.length - gcBad.length) + '/' + gcBat.length, gcBad.length === 0, gcBad);
 
     // ============ M 真实 UI：C2H6O ============
     const openPanel = async (formula, titleSub) => {
@@ -192,6 +261,57 @@ const { chromium } = require('playwright');
     }));
     ok('M10 重置筛选（2/2 + chips 熄灭 + 标签复原）', f6.status.indexOf('显示 2 / 2') >= 0 && f6.onG === 0 && f6.onT === 0 && !f6.noexch && f6.tags.every(t => t.indexOf('不含活泼氢') < 0), f6);
 
+    // ============ M10a 官能团数量筛选（结果面板，C2H6O：乙醇羟基 1 / 甲醚 0） ============
+    const countVal = () => page.evaluate(() => {
+        const inp = document.querySelector('#isomer-group-counts .isof-count-input');
+        return {
+            state: window.__isomerFilter.state(),
+            badge: document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"]').getAttribute('data-qty'),
+            status: document.getElementById('isomer-filter-status').textContent,
+            val: inp ? inp.value : null,
+            invalid: inp ? inp.classList.contains('isof-invalid') : null,
+            row: getComputedStyle(document.getElementById('isomer-count-row')).display,
+            items: document.querySelectorAll('#isomer-group-counts .isof-count-item').length
+        };
+    });
+    await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
+    const cq0 = await countVal();
+    ok('M10a 选中羟基出现数量条目（名称 + 可选输入框）',
+        cq0.row !== 'none' && cq0.items === 1 && cq0.val === '' && cq0.status.indexOf('显示 1 / 2') >= 0
+        && cq0.state.groupCounts && Object.keys(cq0.state.groupCounts).length === 0, cq0);
+    await page.fill('#isomer-group-counts .isof-count-input', '2');
+    const cq1 = await countVal();
+    ok('M10b 数量 2 → 0/2（乙醇只有 1 个羟基）、chip 标注 2',
+        cq1.state.groupCounts.oh === '2' && cq1.badge === '2' && cq1.status.indexOf('显示 0 / 2') >= 0 && cq1.invalid === false, cq1);
+    await page.fill('#isomer-group-counts .isof-count-input', '1-3');
+    const cq2 = await countVal();
+    ok('M10c 区间 1-3 → 1/2、chip 标注 1–3',
+        cq2.state.groupCounts.oh === '1-3' && cq2.badge === '1\u20133' && cq2.status.indexOf('显示 1 / 2') >= 0, cq2);
+    await page.fill('#isomer-group-counts .isof-count-input', 'x');
+    const cq3 = await countVal();
+    ok('M10d 非法数量标红 + chip "!"、筛选回退 ≥1（仍 1/2）',
+        cq3.invalid === true && cq3.badge === '!' && cq3.status.indexOf('显示 1 / 2') >= 0, cq3);
+    await page.fill('#isomer-group-counts .isof-count-input', '');
+    const cq4 = await countVal();
+    ok('M10e 清空数量 → 恢复 ≥1、chip 标注移除',
+        Object.keys(cq4.state.groupCounts).length === 0 && cq4.badge === null && cq4.status.indexOf('显示 1 / 2') >= 0, cq4);
+    await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
+    const cq5 = await page.evaluate(() => ({
+        row: getComputedStyle(document.getElementById('isomer-count-row')).display,
+        items: document.querySelectorAll('#isomer-group-counts .isof-count-item').length,
+        state: window.__isomerFilter.state(),
+        status: document.getElementById('isomer-filter-status').textContent
+    }));
+    await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
+    const cq6 = await page.evaluate(() => ({
+        val: document.querySelector('#isomer-group-counts .isof-count-input').value,
+        row: getComputedStyle(document.getElementById('isomer-count-row')).display
+    }));
+    ok('M10f 取消选中清空数量并隐藏数量行、重选后输入框为空',
+        cq5.row === 'none' && cq5.items === 0 && Object.keys(cq5.state.groupCounts).length === 0
+        && cq5.status.indexOf('显示 2 / 2') >= 0 && cq6.row !== 'none' && cq6.val === '', { cq5, cq6 });
+    await page.click('#isomer-filter-reset');
+
     // 行点击（真实鼠标：勾选框中心；再点行文字区域）
     const cbBox = await page.locator('#isomer-list label input[type="checkbox"]').first().boundingBox();
     let rowToggle = null;
@@ -275,6 +395,20 @@ const { chromium } = require('playwright');
     await page.click('#isomer-filter-reset');
     const r4 = await page.evaluate(() => window.__isomerFilter.rows());
     ok('M20 C4H8 重置全显', r4.every(r => r.vis), r4.filter(r => r.vis).length);
+
+    // 数量筛选（C4H8：环丁烷/甲基环丙烷各 1 个环 → =2 无命中、>=1 命中 expRing 个）
+    await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="ring"]');
+    await page.fill('#isomer-group-counts .isof-count-input', '2');
+    const r5 = await page.evaluate(() => window.__isomerFilter.rows());
+    await page.fill('#isomer-group-counts .isof-count-input', '>=1');
+    const r6 = await page.evaluate(() => window.__isomerFilter.rows());
+    ok('M20b C4H8 环数量筛选：=2 无命中、>=1 命中 ' + expRing + ' 个',
+        r5.filter(r => r.vis).length === 0
+        && r6.filter(r => r.vis).length === expRing
+        && r6.filter(r => r.vis).every(r => r.an && (r.an.groupCounts.ring || 0) >= 1)
+        && r6.filter(r => !r.vis).every(r => !r.an || (r.an.groupCounts.ring || 0) === 0),
+        { two: r5.filter(r => r.vis).length, one: r6.filter(r => r.vis).length });
+    await page.click('#isomer-filter-reset');
 
     // M21 筛选后放大界面切换仅在本筛选可见项内（C4H8 环筛选 → 2 项循环，不越界到 5 项）
     await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="ring"]');
