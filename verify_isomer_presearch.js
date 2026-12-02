@@ -104,7 +104,7 @@ const { chromium } = require('playwright');
     await page.click('#isomer-pre-group-chips .isof-chip[data-key="aromatic"]');
     const pb0 = await preCountVal();
     ok('Q4b 检索前选中芳香环 → 数量行出现「芳香环 + 空输入框」',
-        pb0.row === 'flex' && pb0.items === 1 && pb0.name === '芳香环' && pb0.val === ''
+        pb0.row === 'grid' && pb0.items === 1 && pb0.name === '芳香环' && pb0.val === ''
         && pb0.state.filter.groups.indexOf('aromatic') >= 0
         && Object.keys(pb0.state.filter.groupCounts).length === 0
         && pb0.status.indexOf('条件 1 项') >= 0, pb0);
@@ -172,7 +172,7 @@ const { chromium } = require('playwright');
         };
     });
     ok('Q5b 数量条件 ≥2 生效且带入结果面板：全部命中行芳香环 ≥2、数量框回填、chip 标注',
-        q5b.n === 30 && q5b.minArom >= 2 && q5b.row === 'flex' && q5b.val === '>=2'
+        q5b.n === 30 && q5b.minArom >= 2 && q5b.row === 'grid' && q5b.val === '>=2'
         && q5b.counts.aromatic === '>=2' && q5b.badge === '≥ 2', q5b);
     ok('Q6 检索后：预筛选面板关闭、结果面板标题标注「预筛选」、说明条与继续入口可见',
         q6check(q5), { title: q5.title, note: q5.note, moreShown: q5.moreShown, preVisible: q5.preVisible });

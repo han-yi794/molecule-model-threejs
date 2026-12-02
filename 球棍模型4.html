@@ -512,6 +512,15 @@
         #stat-lock { align-items: center; color: var(--accent); }
         #stat-lock .stat-val { color: var(--accent); font-size: var(--fs-xs); }
         #status-bar .spacer { flex: 1 1 auto; }
+        /* 实时帧率：靠右的独立弱化读数（11px + faint），只占很小一块，不抢状态读数的注意力 */
+        #stat-fps {
+            margin-left: auto;
+            border-left: none;
+            padding: 0 2px 0 12px;
+            align-items: baseline;
+        }
+        #stat-fps .stat-val { font-size: var(--fs-xs); color: var(--faint); }
+        #stat-fps .stat-unit { font-size: var(--fs-xs); }
 
         /* 空画布提示：只在 0 原子时出现，给黑井一个焦点（JS 在 updateStatusBar 切换 hidden） */
         #canvas-empty {
@@ -1235,34 +1244,60 @@
         }
         .dlg-close:hover { background: var(--active); color: var(--text); }
 
+        /* 筛选块：标签列 + 内容列的两列栅格；结构 / 谱图 / 操作三段用细线与留白分隔 */
         #isomer-filter, #isomer-pre-filter {
             flex: 0 0 auto;
             display: flex;
             flex-direction: column;
-            gap: 6px;
-            padding: 10px;
+            gap: 8px;
+            padding: 10px 12px 0;
             margin-bottom: 10px;
             border: 1px solid var(--rule);
             border-radius: var(--r-control);
             background: var(--sunken);
         }
-        .isof-row {
+        .isof-sect {
             display: flex;
             align-items: center;
-            gap: 6px 8px;
-            flex-wrap: wrap;
+            gap: 8px;
+            margin: 4px 0 -2px;
+            font-size: var(--fs-xs);
+            line-height: 16px;
+            color: var(--faint);
+        }
+        #isomer-filter > .isof-sect:first-child,
+        #isomer-pre-filter > .isof-sect:first-child { margin-top: 0; }
+        .isof-sect::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--rule); }
+        .isof-row {
+            display: grid;
+            grid-template-columns: 56px minmax(0, 1fr);
+            align-items: start;
+            column-gap: 10px;
+            row-gap: 5px;
             font-size: var(--fs-xs);
             color: var(--faint);
         }
-        .isof-cap { color: var(--faint); flex-shrink: 0; }
+        #isomer-filter > .isof-row:first-child,
+        #isomer-pre-filter > .isof-row:first-child { margin-top: 0; }
+        .isof-cap {
+            color: var(--faint);
+            line-height: 18px;
+            padding-top: 3px;
+            white-space: nowrap;
+        }
+        .isof-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+        .isof-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+        .isof-sub { color: var(--faint); white-space: nowrap; }
+        .isof-line .isof-sub { min-width: 46px; }
+        .isof-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
         .isof-chip {
-            padding: 1px 8px;
+            padding: 2px 9px;
             border-radius: var(--r-chip);
             border: 1px solid var(--border);
             background: var(--raised);
             color: var(--muted);
             font-size: var(--fs-xs);
-            line-height: 17px;
+            line-height: 16px;
             white-space: nowrap;
             cursor: pointer;
             user-select: none;
@@ -1277,36 +1312,46 @@
             font-variant-numeric: tabular-nums;
         }
         .isof-chip[data-qty="!"]::after { content: ' · !'; color: var(--negative); }
-        .isof-counts { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+        .isof-counts {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+            gap: 4px 6px;
+        }
         .isof-count-item {
-            display: inline-flex;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 64px;
             align-items: center;
-            gap: 4px;
-            padding: 1px 4px 1px 8px;
+            gap: 6px;
+            height: 28px;
+            padding: 0 4px 0 9px;
             border-radius: var(--r-chip);
-            border: 1px solid var(--border);
+            border: 1px solid var(--rule);
             background: var(--raised);
             color: var(--muted);
             font-size: var(--fs-xs);
-            line-height: 17px;
-            white-space: nowrap;
+            cursor: text;
         }
-        .isof-count-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+        .isof-count-item:hover { border-color: var(--border); }
+        .isof-count-item:focus-within { border-color: var(--control); }
+        .isof-count-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .isof-count-input {
-            width: 58px;
+            width: 100%;
             height: 20px;
             padding: 0 4px;
-            border-radius: var(--r-chip);
+            border-radius: 3px;
             border: 1px solid var(--control);
             background: var(--sunken);
             color: var(--text);
             font-size: var(--fs-xs);
+            font-variant-numeric: tabular-nums;
+            text-align: center;
             outline: none;
         }
+        .isof-count-input::placeholder { color: var(--faint); }
         .isof-count-input.isof-invalid { border-color: var(--negative); }
-        .isof-count-hint { color: var(--faint); font-size: var(--fs-xs); }
+        .isof-count-hint { display: block; color: var(--faint); font-size: var(--fs-xs); line-height: 1.55; }
         #isomer-nmr-count, #isomer-pre-nmr-count {
-            width: 96px;
+            width: 108px;
             height: 26px;
             padding: 0 6px;
             border-radius: var(--r-chip);
@@ -1314,21 +1359,33 @@
             background: var(--sunken);
             color: var(--text);
             font-size: var(--fs-xs);
+            font-variant-numeric: tabular-nums;
             outline: none;
         }
         #isomer-nmr-count.isof-invalid, #isomer-pre-nmr-count.isof-invalid { border-color: var(--negative); }
         #isomer-filter-mode, #isomer-pre-filter-mode, #isomer-pre-limit { height: 26px; font-size: var(--fs-xs); }
-        .isof-status { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; }
+        .isof-status { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
         .isof-reset { cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
         .isof-reset:hover { color: var(--text); }
-        .isof-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+        .isof-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--muted); white-space: nowrap; }
         .isof-check input { accent-color: var(--accent); }
+        /* 操作栏：贴住筛选块底缘的浅色底板，把「逻辑 + 计数」与条件区分开 */
+        .isof-row--foot {
+            margin: 2px -12px 0;
+            padding: 9px 12px;
+            border-top: 1px solid var(--rule);
+            border-radius: 0 0 5px 5px;
+            background: var(--raised);
+        }
+        .isof-row--foot > .isof-cap { padding-top: 0; line-height: 26px; }
 
         /* 自定义基团（SMILES 子结构筛选，2026-11） */
         .isof-custom-input {
-            width: 190px;
+            flex: 1 1 200px;
+            max-width: 320px;
+            min-width: 0;
             height: 26px;
-            padding: 0 6px;
+            padding: 0 7px;
             border-radius: var(--r-chip);
             border: 1px solid var(--control);
             background: var(--sunken);
@@ -1337,12 +1394,13 @@
             font-family: var(--mono);
             outline: none;
         }
+        .isof-custom-input::placeholder { color: var(--faint); font-family: inherit; }
         .isof-custom-input.isof-invalid { border-color: var(--negative); }
         .isof-mini-btn {
             display: inline-flex;
             align-items: center;
-            height: 24px;
-            padding: 0 8px;
+            height: 26px;
+            padding: 0 9px;
             border-radius: var(--r-chip);
             border: 1px solid var(--border);
             background: var(--raised);
@@ -1354,11 +1412,37 @@
         }
         .isof-mini-btn:hover { border-color: var(--control); color: var(--text); }
         .isof-mini-btn.primary { border-color: var(--control); color: var(--text); }
-        .isof-custom-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+        .isof-custom-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
         .isof-custom-chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); }
         .isof-custom-chip .isof-chip-x { color: var(--faint); font-family: var(--mono); line-height: 1; }
         .isof-custom-chip:hover .isof-chip-x { color: var(--negative); }
         .isof-custom-hint { color: var(--negative); font-size: var(--fs-xs); }
+
+        /* 窄屏：标签退回行首小标题（不再占独立列），数量条目改两列 */
+        @media (max-width: 560px) {
+            .isof-row { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+            .isof-cap { padding-top: 0; line-height: 16px; }
+            .isof-row--foot > .isof-cap { line-height: 18px; }
+            .isof-counts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+            .isof-count-item { grid-template-columns: minmax(0, 1fr) 50px; padding-left: 7px; }
+            .isof-count-input { padding: 0 2px; }
+            .isof-custom-input { flex: 1 1 100%; max-width: none; }
+            .isof-line .isof-sub { min-width: 38px; }
+        }
+        /* 矮视口（含手机横屏/小屏）：筛选块内部滚动，把剩余高度留给候选列表，
+           否则新增的分组与数量行会把列表压到只剩一行 */
+        @media (max-height: 760px) {
+            #isomer-filter, #isomer-pre-filter {
+                max-height: 52vh;
+                overflow-y: auto;
+                overscroll-behavior: contain;
+                scrollbar-width: thin;
+            }
+            #isomer-filter::-webkit-scrollbar, #isomer-pre-filter::-webkit-scrollbar { width: 6px; }
+            #isomer-filter::-webkit-scrollbar-thumb, #isomer-pre-filter::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+            /* 操作栏钉在筛选块底缘：条件区滚动时「满足全部 / 重置 / 计数」始终可用 */
+            #isomer-filter .isof-row--foot, #isomer-pre-filter .isof-row--foot { position: sticky; bottom: 0; z-index: 2; }
+        }
 
         #isomer-list {
             flex: 1 1 auto;
@@ -1897,6 +1981,7 @@
                 <span class="stat is-muted" id="stat-aromatic" hidden><span class="stat-val">芳香</span></span>
                 <span class="stat optional" id="stat-angle" hidden><span class="stat-unit">∠RMS</span><span class="stat-val">0.0°</span></span>
                 <span class="stat optional" id="stat-lock" hidden><span class="ui-ic" data-icon="lock" data-size="11"></span><span class="stat-val">已锁定</span></span>
+                <span class="stat optional" id="stat-fps" title="实时渲染帧率（每 0.5 秒刷新；低负载模式下会显示为限帧后的实际帧率）"><span class="stat-val" id="stat-fps-val">--</span><span class="stat-unit">fps</span></span>
             </div>
         </main>
 
@@ -2033,35 +2118,54 @@
             <span id="isomer-presearch-more" style="display:none;">继续检索更多</span>
         </div>
         <div id="isomer-filter">
+            <div class="isof-sect">结构条件</div>
             <div class="isof-row">
                 <span class="isof-cap">官能团</span>
-                <span id="isomer-group-chips" style="display:flex; flex-wrap:wrap; gap:4px 6px;"></span>
+                <div class="isof-body">
+                    <span class="isof-chips" id="isomer-group-chips"></span>
+                </div>
             </div>
             <div class="isof-row">
                 <span class="isof-cap">自定义</span>
-                <input type="text" id="isomer-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
-                <span class="isof-mini-btn" id="isomer-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
-                <span class="isof-mini-btn primary" id="isomer-custom-add" title="添加为筛选条件">添加</span>
-                <span class="isof-custom-hint" id="isomer-custom-hint"></span>
-                <span class="isof-custom-chips" id="isomer-custom-chips" style="display:none;"></span>
+                <div class="isof-body">
+                    <div class="isof-line">
+                        <input type="text" id="isomer-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
+                        <span class="isof-mini-btn" id="isomer-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
+                        <span class="isof-mini-btn primary" id="isomer-custom-add" title="添加为筛选条件">添加</span>
+                        <span class="isof-custom-hint" id="isomer-custom-hint"></span>
+                    </div>
+                    <span class="isof-custom-chips" id="isomer-custom-chips" style="display:none;"></span>
+                </div>
             </div>
             <div class="isof-row" id="isomer-count-row" style="display:none;">
                 <span class="isof-cap">数量</span>
-                <span class="isof-counts" id="isomer-group-counts"></span>
-                <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
+                <div class="isof-body">
+                    <span class="isof-counts" id="isomer-group-counts"></span>
+                    <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
+                </div>
             </div>
+            <div class="isof-sect">谱图条件</div>
             <div class="isof-row">
                 <span class="isof-cap">¹H NMR</span>
-                <span>峰面积比</span>
-                <input type="text" id="isomer-nmr-count" placeholder="如 3:3:2:1:1" title="冒号分隔的正整数积分比（与组序无关），如 3:3:2:1:1、2:3、6；留空则不限" autocomplete="off" />
-                <label class="isof-check"><input type="checkbox" id="isomer-nmr-noexch" />排除活泼氢</label>
-                <span id="isomer-nmr-types" style="display:flex; flex-wrap:wrap; gap:4px 6px;"></span>
+                <div class="isof-body">
+                    <div class="isof-line">
+                        <span class="isof-sub">峰面积比</span>
+                        <input type="text" id="isomer-nmr-count" placeholder="如 3:3:2:1:1" title="冒号分隔的正整数积分比（与组序无关），如 3:3:2:1:1、2:3、6；留空则不限" autocomplete="off" />
+                        <label class="isof-check"><input type="checkbox" id="isomer-nmr-noexch" />排除活泼氢</label>
+                    </div>
+                    <div class="isof-line">
+                        <span class="isof-sub">氢类型</span>
+                        <span class="isof-chips" id="isomer-nmr-types"></span>
+                    </div>
+                </div>
             </div>
-            <div class="isof-row">
+            <div class="isof-row isof-row--foot">
                 <span class="isof-cap">多条件</span>
-                <select id="isomer-filter-mode"><option value="all">满足全部</option><option value="any">满足任一</option></select>
-                <span class="isof-reset" id="isomer-filter-reset">重置筛选</span>
-                <span class="isof-status" id="isomer-filter-status"></span>
+                <div class="isof-line">
+                    <select id="isomer-filter-mode"><option value="all">满足全部</option><option value="any">满足任一</option></select>
+                    <span class="isof-reset" id="isomer-filter-reset">重置筛选</span>
+                    <span class="isof-status" id="isomer-filter-status"></span>
+                </div>
             </div>
         </div>
         <div id="isomer-list"></div>
@@ -2093,41 +2197,60 @@
         </div>
         <div id="isomer-pre-hint"></div>
         <div id="isomer-pre-filter">
+            <div class="isof-sect">结构条件</div>
             <div class="isof-row">
                 <span class="isof-cap">官能团</span>
-                <span id="isomer-pre-group-chips" style="display:flex; flex-wrap:wrap; gap:4px 6px;"></span>
+                <div class="isof-body">
+                    <span class="isof-chips" id="isomer-pre-group-chips"></span>
+                </div>
             </div>
             <div class="isof-row">
                 <span class="isof-cap">自定义</span>
-                <input type="text" id="isomer-pre-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
-                <span class="isof-mini-btn" id="isomer-pre-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
-                <span class="isof-mini-btn primary" id="isomer-pre-custom-add" title="添加为筛选条件">添加</span>
-                <span class="isof-custom-hint" id="isomer-pre-custom-hint"></span>
-                <span class="isof-custom-chips" id="isomer-pre-custom-chips" style="display:none;"></span>
+                <div class="isof-body">
+                    <div class="isof-line">
+                        <input type="text" id="isomer-pre-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
+                        <span class="isof-mini-btn" id="isomer-pre-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
+                        <span class="isof-mini-btn primary" id="isomer-pre-custom-add" title="添加为筛选条件">添加</span>
+                        <span class="isof-custom-hint" id="isomer-pre-custom-hint"></span>
+                    </div>
+                    <span class="isof-custom-chips" id="isomer-pre-custom-chips" style="display:none;"></span>
+                </div>
             </div>
             <div class="isof-row" id="isomer-pre-count-row" style="display:none;">
                 <span class="isof-cap">数量</span>
-                <span class="isof-counts" id="isomer-pre-group-counts"></span>
-                <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
+                <div class="isof-body">
+                    <span class="isof-counts" id="isomer-pre-group-counts"></span>
+                    <span class="isof-count-hint">留空 = 至少 1 个 · 可填 2 / =2 / &gt;2 / 1-3</span>
+                </div>
             </div>
+            <div class="isof-sect">谱图条件</div>
             <div class="isof-row">
                 <span class="isof-cap">¹H NMR</span>
-                <span>峰面积比</span>
-                <input type="text" id="isomer-pre-nmr-count" placeholder="如 3:3:2:1:1" title="冒号分隔的正整数积分比（与组序无关），如 3:3:2:1:1、2:3、6；留空则不限" autocomplete="off" />
-                <label class="isof-check"><input type="checkbox" id="isomer-pre-nmr-noexch" />排除活泼氢</label>
-                <span id="isomer-pre-nmr-types" style="display:flex; flex-wrap:wrap; gap:4px 6px;"></span>
+                <div class="isof-body">
+                    <div class="isof-line">
+                        <span class="isof-sub">峰面积比</span>
+                        <input type="text" id="isomer-pre-nmr-count" placeholder="如 3:3:2:1:1" title="冒号分隔的正整数积分比（与组序无关），如 3:3:2:1:1、2:3、6；留空则不限" autocomplete="off" />
+                        <label class="isof-check"><input type="checkbox" id="isomer-pre-nmr-noexch" />排除活泼氢</label>
+                    </div>
+                    <div class="isof-line">
+                        <span class="isof-sub">氢类型</span>
+                        <span class="isof-chips" id="isomer-pre-nmr-types"></span>
+                    </div>
+                </div>
             </div>
-            <div class="isof-row">
+            <div class="isof-row isof-row--foot">
                 <span class="isof-cap">多条件</span>
-                <select id="isomer-pre-filter-mode"><option value="all">满足全部</option><option value="any">满足任一</option></select>
-                <span class="isof-cap" style="margin-left:8px;">每次上限</span>
-                <select id="isomer-pre-limit" title="本次检索最多返回多少个结构；达到即停，可再继续检索下一批">
-                    <option value="30">30 个</option>
-                    <option value="60" selected>60 个</option>
-                    <option value="120">120 个</option>
-                </select>
-                <span class="isof-reset" id="isomer-pre-filter-reset">重置筛选</span>
-                <span class="isof-status" id="isomer-pre-status"></span>
+                <div class="isof-line">
+                    <select id="isomer-pre-filter-mode"><option value="all">满足全部</option><option value="any">满足任一</option></select>
+                    <span class="isof-sub">每次上限</span>
+                    <select id="isomer-pre-limit" title="本次检索最多返回多少个结构；达到即停，可再继续检索下一批">
+                        <option value="30">30 个</option>
+                        <option value="60" selected>60 个</option>
+                        <option value="120">120 个</option>
+                    </select>
+                    <span class="isof-reset" id="isomer-pre-filter-reset">重置筛选</span>
+                    <span class="isof-status" id="isomer-pre-status"></span>
+                </div>
             </div>
         </div>
         <div id="isomer-pre-progress-wrap">
@@ -13643,7 +13766,7 @@ function smilesToCondensed(smiles) {
                     inp.classList.toggle('isof-invalid', isofParseGroupCount(want) === undefined);
                 }
             });
-            row.style.display = entries.length ? 'flex' : 'none';
+            row.style.display = entries.length ? 'grid' : 'none';
         }
         function isofBuildChipSet(gWrap, tWrap, state, onChange, owner) {
             if (!gWrap || !tWrap || gWrap.childElementCount) return;
@@ -18465,6 +18588,35 @@ if (smilesInput) smilesInput.value = smilesToUse;
         });
         window.__renderPerf = { lowFx: AUTOMATION_LOW_FX, frames: 0, fps: 0, override: _autoFpsOverride, lastFps: () => autoRenderFps() };
 
+        // 实时帧率读数（状态条右下角，11px faint）：统计「实际渲染帧」的间隔，
+        // 0.5s 一窗口 + 指数平滑；低负载限帧时也如实反映，不把 rAF 的回调节拍当帧率。
+        let _fpsWinStart = 0;
+        let _fpsWinFrames = 0;
+        let _fpsEma = 0;
+        const _fpsValEl = document.getElementById('stat-fps-val');
+        function updateFpsReadout(now) {
+            if (!_fpsValEl) return;
+            if (!_fpsWinStart) { _fpsWinStart = now; _fpsWinFrames = 0; return; }
+            _fpsWinFrames++;
+            const elapsed = now - _fpsWinStart;
+            if (elapsed < 500) return;
+            const inst = _fpsWinFrames * 1000 / elapsed;
+            _fpsEma = _fpsEma > 0 ? _fpsEma * 0.35 + inst * 0.65 : inst;
+            _fpsWinStart = now;
+            _fpsWinFrames = 0;
+            if (window.__renderPerf) window.__renderPerf.measured = Math.round(_fpsEma * 10) / 10;
+            const txt = _fpsEma >= 9.95 ? String(Math.round(_fpsEma)) : _fpsEma.toFixed(1);
+            if (_fpsValEl.textContent !== txt) _fpsValEl.textContent = txt;
+        }
+        // 切后台时 rAF 会暂停，回前台后的第一个窗口不可信 → 重新起窗
+        document.addEventListener('visibilitychange', () => { _fpsWinStart = 0; _fpsWinFrames = 0; });
+        window.__fps = {
+            value: () => Math.round(_fpsEma * 10) / 10,
+            text: () => (_fpsValEl ? _fpsValEl.textContent : null),
+            state: () => ({ value: Math.round(_fpsEma * 10) / 10, windowFrames: _fpsWinFrames, measured: window.__renderPerf ? window.__renderPerf.measured : undefined }),
+            reset: () => { _fpsWinStart = 0; _fpsWinFrames = 0; _fpsEma = 0; if (_fpsValEl) _fpsValEl.textContent = '--'; }
+        };
+
         function animate(ts) {
             requestAnimationFrame(animate);
             const now = (typeof ts === 'number') ? ts : performance.now();
@@ -18487,6 +18639,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             // InstancedMesh 双镜像（大分子）：壳层切换 + 实例矩阵同步，须在渲染前
             syncAtomInstancing();
             renderer.render(scene, camera);
+            updateFpsReadout(now);
             if (window.__renderPerf) window.__renderPerf.calls = renderer.info.render.calls;   // 调试：每帧 draw call 数
             updateAtomLabelOcclusion(now);   // 标签被前方原子挡住时隐藏（透视遮挡）
             labelRenderer.render(scene, camera);
