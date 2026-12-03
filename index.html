@@ -7908,6 +7908,14 @@ isOptimizing = false;
 
         function restoreHistorySnapshot(snap) {
             historyRestoring = true;
+            // 大分子快照恢复必须沿用「稀疏视觉」：生成期省略的标签 / 光晕不能因为
+            // 一次撤销而全部重建（用户报告「生成时自动隐藏的标签，操作一步再撤销又全出来了」）。
+            // 判据必须与 generateFromPDB 完全一致——按**重原子数**（struct.atoms.length）
+            // 而不是快照总原子数：1HRC 重原子 866 / 补氢后 1742，生成时是会建标签的，
+            // 若按总原子数判稀疏，撤销反而会把已显示的 1742 个标签删掉（反向回归）。
+            const heavyCount = snap.atoms.filter(a => a.t !== 'H').length;
+            const prevSparse = _sparseAtomVisuals;
+            if (heavyCount > SPARSE_VISUAL_ATOMS) _sparseAtomVisuals = true;
             try {
                 clearMolecule({ silent: true });
                 const atoms = snap.atoms.map(a => createCompleteAtom(a.t, new THREE.Vector3(a.x, a.y, a.z)));
@@ -7921,6 +7929,7 @@ isOptimizing = false;
                 try { clearConnectHint(); clearDragHUD(); } catch (e) {}
             } finally {
                 historyRestoring = false;
+                _sparseAtomVisuals = prevSparse;
             }
         }
 
