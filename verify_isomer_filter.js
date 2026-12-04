@@ -218,7 +218,8 @@ const { chromium } = require('playwright');
             vis: rows.filter(r => r.style.display !== 'none').length,
             visHasOh: rows.filter(r => r.style.display !== 'none').every(r => r._an && r._an.groups.includes('oh')),
             hidNoOh: rows.filter(r => r.style.display === 'none').every(r => !(r._an && r._an.groups.includes('oh'))),
-            chipOn: !!document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"].on'),
+            chipOn: !!document.querySelector('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"]'),
+            paletteHidden: document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"]').classList.contains('isof-gone'),
             status: document.getElementById('isomer-filter-status').textContent,
         };
     });
@@ -250,66 +251,67 @@ const { chromium } = require('playwright');
     ok('M9 非法表达式标红并忽略', f5.invalid && f5.status.indexOf('显示 1 / 2') >= 0, f5);
     await page.fill('#isomer-nmr-count', '');
 
-    // 重置 → 恢复 2/2 且 chips 熄灭
+    // 重置 → 恢复 2/2 且托盘清空
     await page.click('#isomer-filter-reset');
     const f6 = await page.evaluate(() => ({
         status: document.getElementById('isomer-filter-status').textContent,
-        onG: document.querySelectorAll('#isomer-group-chips .isof-chip.on').length,
-        onT: document.querySelectorAll('#isomer-nmr-types .isof-chip.on').length,
+        tray: document.querySelectorAll('#isomer-tray-chips .isof-sel').length,
+        paletteGone: document.querySelectorAll('#isomer-group-chips .isof-chip.isof-gone').length,
         noexch: document.getElementById('isomer-nmr-noexch').checked,
         tags: Array.from(document.querySelectorAll('#isomer-list label .isof-tags')).map(t => t.textContent),
     }));
-    ok('M10 重置筛选（2/2 + chips 熄灭 + 标签复原）', f6.status.indexOf('显示 2 / 2') >= 0 && f6.onG === 0 && f6.onT === 0 && !f6.noexch && f6.tags.every(t => t.indexOf('不含活泼氢') < 0), f6);
+    ok('M10 重置筛选（2/2 + 托盘清空 + 标签复原）', f6.status.indexOf('显示 2 / 2') >= 0 && f6.tray === 0 && f6.paletteGone === 0 && !f6.noexch && f6.tags.every(t => t.indexOf('不含活泼氢') < 0), f6);
 
     // ============ M10a 官能团数量筛选（结果面板，C2H6O：乙醇羟基 1 / 甲醚 0） ============
     const countVal = () => page.evaluate(() => {
-        const inp = document.querySelector('#isomer-group-counts .isof-count-input');
+        const chip = document.querySelector('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"]');
+        const inp = chip ? chip.querySelector('.isof-sel-qty') : null;
         return {
             state: window.__isomerFilter.state(),
-            badge: document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"]').getAttribute('data-qty'),
+            tray: !!chip,
+            paletteHidden: document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"]').classList.contains('isof-gone'),
             status: document.getElementById('isomer-filter-status').textContent,
             val: inp ? inp.value : null,
             invalid: inp ? inp.classList.contains('isof-invalid') : null,
-            row: getComputedStyle(document.getElementById('isomer-count-row')).display,
-            items: document.querySelectorAll('#isomer-group-counts .isof-count-item').length
+            trayCount: document.getElementById('isomer-tray-count').textContent
         };
     });
     await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
     const cq0 = await countVal();
-    ok('M10a 选中羟基出现数量条目（名称 + 可选输入框）',
-        cq0.row !== 'none' && cq0.items === 1 && cq0.val === '' && cq0.status.indexOf('显示 1 / 2') >= 0
-        && cq0.state.groupCounts && Object.keys(cq0.state.groupCounts).length === 0, cq0);
-    await page.fill('#isomer-group-counts .isof-count-input', '2');
+    ok('M10a 选中羟基移入已选托盘并带内联数量输入框',
+        cq0.tray && cq0.paletteHidden && cq0.val === '' && cq0.status.indexOf('显示 1 / 2') >= 0
+        && cq0.state.groupCounts && Object.keys(cq0.state.groupCounts).length === 0 && cq0.trayCount === '1', cq0);
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-qty', '2');
     const cq1 = await countVal();
-    ok('M10b 数量 2 → 0/2（乙醇只有 1 个羟基）、chip 标注 2',
-        cq1.state.groupCounts.oh === '2' && cq1.badge === '2' && cq1.status.indexOf('显示 0 / 2') >= 0 && cq1.invalid === false, cq1);
-    await page.fill('#isomer-group-counts .isof-count-input', '1-3');
+    ok('M10b 托盘内数量 2 → 0/2（乙醇只有 1 个羟基）',
+        cq1.state.groupCounts.oh === '2' && cq1.status.indexOf('显示 0 / 2') >= 0 && cq1.invalid === false, cq1);
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-qty', '1-3');
     const cq2 = await countVal();
-    ok('M10c 区间 1-3 → 1/2、chip 标注 1–3',
-        cq2.state.groupCounts.oh === '1-3' && cq2.badge === '1\u20133' && cq2.status.indexOf('显示 1 / 2') >= 0, cq2);
-    await page.fill('#isomer-group-counts .isof-count-input', 'x');
+    ok('M10c 区间 1-3 → 1/2',
+        cq2.state.groupCounts.oh === '1-3' && cq2.status.indexOf('显示 1 / 2') >= 0, cq2);
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-qty', 'x');
     const cq3 = await countVal();
-    ok('M10d 非法数量标红 + chip "!"、筛选回退 ≥1（仍 1/2）',
-        cq3.invalid === true && cq3.badge === '!' && cq3.status.indexOf('显示 1 / 2') >= 0, cq3);
-    await page.fill('#isomer-group-counts .isof-count-input', '');
+    ok('M10d 非法数量标红、筛选回退 ≥1（仍 1/2）',
+        cq3.invalid === true && cq3.status.indexOf('显示 1 / 2') >= 0, cq3);
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-qty', '');
     const cq4 = await countVal();
-    ok('M10e 清空数量 → 恢复 ≥1、chip 标注移除',
-        Object.keys(cq4.state.groupCounts).length === 0 && cq4.badge === null && cq4.status.indexOf('显示 1 / 2') >= 0, cq4);
-    await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
+    ok('M10e 清空数量 → 恢复 ≥1',
+        Object.keys(cq4.state.groupCounts).length === 0 && cq4.status.indexOf('显示 1 / 2') >= 0, cq4);
+    await page.click('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-x');
     const cq5 = await page.evaluate(() => ({
-        row: getComputedStyle(document.getElementById('isomer-count-row')).display,
-        items: document.querySelectorAll('#isomer-group-counts .isof-count-item').length,
+        tray: document.querySelectorAll('#isomer-tray-chips .isof-sel').length,
+        trayCount: document.getElementById('isomer-tray-count').textContent,
+        paletteVisible: !document.querySelector('#isomer-group-chips .isof-chip[data-key="oh"]').classList.contains('isof-gone'),
         state: window.__isomerFilter.state(),
         status: document.getElementById('isomer-filter-status').textContent
     }));
     await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="oh"]');
     const cq6 = await page.evaluate(() => ({
-        val: document.querySelector('#isomer-group-counts .isof-count-input').value,
-        row: getComputedStyle(document.getElementById('isomer-count-row')).display
+        val: document.querySelector('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="oh"] .isof-sel-qty').value
     }));
-    ok('M10f 取消选中清空数量并隐藏数量行、重选后输入框为空',
-        cq5.row === 'none' && cq5.items === 0 && Object.keys(cq5.state.groupCounts).length === 0
-        && cq5.status.indexOf('显示 2 / 2') >= 0 && cq6.row !== 'none' && cq6.val === '', { cq5, cq6 });
+    ok('M10f × 移除清空数量并回到候选栏、重选后输入框为空',
+        cq5.tray === 0 && cq5.trayCount === '0' && cq5.paletteVisible && Object.keys(cq5.state.groupCounts).length === 0
+        && cq5.status.indexOf('显示 2 / 2') >= 0 && cq6.val === '', { cq5, cq6 });
     await page.click('#isomer-filter-reset');
 
     // 行点击（真实鼠标：勾选框中心；再点行文字区域）
@@ -366,11 +368,11 @@ const { chromium } = require('playwright');
     await openPanel('C2H6O', 'C\u2082H\u2086O');
     const rst = await page.evaluate(() => ({
         status: document.getElementById('isomer-filter-status').textContent,
-        onG: document.querySelectorAll('#isomer-group-chips .isof-chip.on').length,
+        tray: document.querySelectorAll('#isomer-tray-chips .isof-sel').length,
         cnt: document.getElementById('isomer-nmr-count').value,
         mode: document.getElementById('isomer-filter-mode').value,
     }));
-    ok('M15 重开面板筛选重置', rst.status.indexOf('显示 2 / 2') >= 0 && rst.onG === 0 && rst.cnt === '' && rst.mode === 'all', rst);
+    ok('M15 重开面板筛选重置', rst.status.indexOf('显示 2 / 2') >= 0 && rst.tray === 0 && rst.cnt === '' && rst.mode === 'all', rst);
 
     // ============ M 真实 UI：C4H8（数据驱动断言） ============
     await page.evaluate(() => document.getElementById('isomer-panel-close').click());
@@ -398,9 +400,9 @@ const { chromium } = require('playwright');
 
     // 数量筛选（C4H8：环丁烷/甲基环丙烷各 1 个环 → =2 无命中、>=1 命中 expRing 个）
     await page.click('#isomer-group-chips .isof-chip[data-scope="g"][data-key="ring"]');
-    await page.fill('#isomer-group-counts .isof-count-input', '2');
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="ring"] .isof-sel-qty', '2');
     const r5 = await page.evaluate(() => window.__isomerFilter.rows());
-    await page.fill('#isomer-group-counts .isof-count-input', '>=1');
+    await page.fill('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="ring"] .isof-sel-qty', '>=1');
     const r6 = await page.evaluate(() => window.__isomerFilter.rows());
     ok('M20b C4H8 环数量筛选：=2 无命中、>=1 命中 ' + expRing + ' 个',
         r5.filter(r => r.vis).length === 0

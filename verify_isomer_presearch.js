@@ -88,42 +88,42 @@ const { chromium } = require('playwright');
     // 先清掉 Q4 的非法峰面积比，避免「条件 2 项」干扰数量行的状态断言
     await page.fill('#isomer-pre-nmr-count', '');
     const preCountVal = () => page.evaluate(() => {
-        const item = document.querySelector('#isomer-pre-group-counts .isof-count-item[data-key="aromatic"]');
-        const inp = item ? item.querySelector('.isof-count-input') : null;
+        const chip = document.querySelector('#isomer-pre-tray-chips .isof-sel[data-kind="g"][data-key="aromatic"]');
+        const inp = chip ? chip.querySelector('.isof-sel-qty') : null;
         return {
             state: window.__isomerPresearch.state(),
-            row: getComputedStyle(document.getElementById('isomer-pre-count-row')).display,
-            items: document.querySelectorAll('#isomer-pre-group-counts .isof-count-item').length,
-            name: item ? item.querySelector('.isof-count-name').textContent : '',
+            tray: !!chip,
+            name: chip ? chip.querySelector('.isof-sel-name').textContent : '',
             val: inp ? inp.value : null,
             invalid: inp ? inp.classList.contains('isof-invalid') : null,
-            badge: document.querySelector('#isomer-pre-group-chips .isof-chip[data-key="aromatic"]').getAttribute('data-qty'),
+            paletteHidden: document.querySelector('#isomer-pre-group-chips .isof-chip[data-key="aromatic"]').classList.contains('isof-gone'),
+            trayCount: document.getElementById('isomer-pre-tray-count').textContent,
             status: document.getElementById('isomer-pre-status').textContent
         };
     });
     await page.click('#isomer-pre-group-chips .isof-chip[data-key="aromatic"]');
     const pb0 = await preCountVal();
-    ok('Q4b 检索前选中芳香环 → 数量行出现「芳香环 + 空输入框」',
-        pb0.row === 'grid' && pb0.items === 1 && pb0.name === '芳香环' && pb0.val === ''
+    ok('Q4b 检索前选中芳香环 → 托盘 chip 带内联数量框、候选栏隐藏该项',
+        pb0.tray && pb0.name === '芳香环' && pb0.val === '' && pb0.paletteHidden && pb0.trayCount === '1'
         && pb0.state.filter.groups.indexOf('aromatic') >= 0
         && Object.keys(pb0.state.filter.groupCounts).length === 0
         && pb0.status.indexOf('条件 1 项') >= 0, pb0);
-    await page.fill('#isomer-pre-group-counts .isof-count-input', '>=2');
+    await page.fill('#isomer-pre-tray-chips .isof-sel[data-kind="g"][data-key="aromatic"] .isof-sel-qty', '>=2');
     const pb1 = await preCountVal();
-    ok('Q4c 检索前数量 >=2 → 状态写入、chip 标注「≥ 2」',
-        pb1.state.filter.groupCounts.aromatic === '>=2' && pb1.badge === '≥ 2'
+    ok('Q4c 检索前数量 >=2 → 状态写入',
+        pb1.state.filter.groupCounts.aromatic === '>=2'
         && pb1.invalid === false && pb1.status.indexOf('条件 1 项') >= 0, pb1);
-    await page.fill('#isomer-pre-group-counts .isof-count-input', 'x');
+    await page.fill('#isomer-pre-tray-chips .isof-sel[data-kind="g"][data-key="aromatic"] .isof-sel-qty', 'x');
     const pb2 = await preCountVal();
-    ok('Q4d 检索前非法数量：输入框标红、chip 标注「!」',
-        pb2.state.filter.groupCounts.aromatic === 'x' && pb2.badge === '!'
+    ok('Q4d 检索前非法数量：输入框标红',
+        pb2.state.filter.groupCounts.aromatic === 'x'
         && pb2.invalid === true, pb2);
     await page.click('#isomer-pre-filter-reset');
     const pb3 = await preCountVal();
-    ok('Q4e 重置：数量表清空、数量行隐藏、chip 标注移除、状态回「未选条件」',
+    ok('Q4e 重置：数量表清空、托盘清空、状态回「未选条件」',
         Object.keys(pb3.state.filter.groupCounts).length === 0
         && pb3.state.filter.groups.length === 0
-        && pb3.row === 'none' && pb3.items === 0 && pb3.badge === null
+        && !pb3.tray && pb3.trayCount === '0'
         && pb3.status.indexOf('未选条件') >= 0, pb3);
 
     // 选「芳香环」+ 数量 ≥2 + 每次上限 30 → 开始检索
@@ -139,7 +139,7 @@ const { chromium } = require('playwright');
         const shown = rows.filter(r => r.style.display !== 'none');
         const tags = shown.map(r => { const t = r.querySelector('.isof-tags'); return t ? t.textContent : ''; });
         const st = window.__isomerPresearch.state();
-        const chip = document.querySelector('#isomer-group-chips .isof-chip[data-key="aromatic"]');
+        const chip = document.querySelector('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="aromatic"]');
         return {
             st,
             rows: rows.length,
@@ -152,7 +152,7 @@ const { chromium } = require('playwright');
             moreShown: getComputedStyle(document.getElementById('isomer-presearch-more')).display !== 'none',
             preVisible: window.__isomerPresearch.visible(),
             filter: window.__isomerFilter.state(),
-            chipOn: !!chip && chip.classList.contains('on'),
+            chipOn: !!chip,
             status: document.getElementById('isomer-filter-status').textContent
         };
     });
@@ -161,19 +161,19 @@ const { chromium } = require('playwright');
         && q5.st.matches === 30 && q5.st.limit === 30, { rows: q5.rows, shown: q5.shown, allAromatic: q5.allAromatic, tagSample: q5.tagSample, st: q5.st });
     const q5b = await page.evaluate(() => {
         const shown = window.__isomerFilter.rows().filter(r => r.vis);
-        const inp = document.querySelector('#isomer-group-counts .isof-count-item[data-key="aromatic"] .isof-count-input');
+        const chip = document.querySelector('#isomer-tray-chips .isof-sel[data-kind="g"][data-key="aromatic"]');
+        const inp = chip ? chip.querySelector('.isof-sel-qty') : null;
         return {
             n: shown.length,
             minArom: Math.min.apply(null, shown.map(r => (r.an && r.an.groupCounts && r.an.groupCounts.aromatic) || 0)),
-            row: getComputedStyle(document.getElementById('isomer-count-row')).display,
+            tray: !!chip,
             val: inp ? inp.value : null,
-            badge: document.querySelector('#isomer-group-chips .isof-chip[data-key="aromatic"]').getAttribute('data-qty'),
             counts: window.__isomerFilter.state().groupCounts
         };
     });
-    ok('Q5b 数量条件 ≥2 生效且带入结果面板：全部命中行芳香环 ≥2、数量框回填、chip 标注',
-        q5b.n === 30 && q5b.minArom >= 2 && q5b.row === 'grid' && q5b.val === '>=2'
-        && q5b.counts.aromatic === '>=2' && q5b.badge === '≥ 2', q5b);
+    ok('Q5b 数量条件 ≥2 生效且带入结果面板：全部命中行芳香环 ≥2、托盘数量框回填',
+        q5b.n === 30 && q5b.minArom >= 2 && q5b.tray && q5b.val === '>=2'
+        && q5b.counts.aromatic === '>=2', q5b);
     ok('Q6 检索后：预筛选面板关闭、结果面板标题标注「预筛选」、说明条与继续入口可见',
         q6check(q5), { title: q5.title, note: q5.note, moreShown: q5.moreShown, preVisible: q5.preVisible });
     ok('Q7 预筛选条件带入结果面板（芳香环 chip 选中 + 数量 ≥2、状态 30/30）',
@@ -209,15 +209,15 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => window.__isomerPresearch.visible(), null, { timeout: 10000 });
     const q9 = await page.evaluate(() => ({
         st: window.__isomerPresearch.state(),
-        row: getComputedStyle(document.getElementById('isomer-pre-count-row')).display,
-        items: document.querySelectorAll('#isomer-pre-group-counts .isof-count-item').length,
-        badge: document.querySelectorAll('#isomer-pre-group-chips .isof-chip[data-qty]').length
+        tray: document.querySelectorAll('#isomer-pre-tray-chips .isof-sel').length,
+        trayCount: document.getElementById('isomer-pre-tray-count').textContent,
+        paletteGone: document.querySelectorAll('#isomer-pre-group-chips .isof-chip.isof-gone').length
     }));
-    ok('Q9 换分子式重开：预筛选条件（含数量表与数量行）已重置', q9.st.formula === 'C4H8'
+    ok('Q9 换分子式重开：预筛选条件（含数量表与托盘）已重置', q9.st.formula === 'C4H8'
         && q9.st.filter.groups.length === 0 && q9.st.filter.types.length === 0 && q9.st.filter.countRaw === ''
         && Object.keys(q9.st.filter.groupCounts).length === 0
-        && q9.row === 'none' && q9.items === 0 && q9.badge === 0,
-        { filter: q9.st.filter, row: q9.row, items: q9.items, badge: q9.badge });
+        && q9.tray === 0 && q9.trayCount === '0' && q9.paletteGone === 0,
+        { filter: q9.st.filter, tray: q9.tray, trayCount: q9.trayCount, paletteGone: q9.paletteGone });
 
     // Esc 关闭 + 点空白关闭
     await page.keyboard.press('Escape');
@@ -286,13 +286,16 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(300);
     const m2 = await page.evaluate(() => {
         const p = document.getElementById('isomer-pre-panel');
-        const r = p.getBoundingClientRect();
+        const rail = document.getElementById('isomer-pre-rail-scroll');
+        const act = document.getElementById('isomer-pre-actions');
+        const r = p.getBoundingClientRect(), ar = act.getBoundingClientRect();
         return { t: Math.round(r.top), b: Math.round(r.bottom), vh: innerHeight,
             w: Math.round(r.width), vw: innerWidth,
-            canScroll: p.scrollHeight > p.clientHeight, overflowY: getComputedStyle(p).overflowY };
+            railScroll: rail.scrollHeight > rail.clientHeight, railOverflow: getComputedStyle(rail).overflowY,
+            actionsIn: ar.bottom <= r.bottom + 0.5, actionsVisible: getComputedStyle(act).display };
     });
-    ok('Q15 手机矮屏 375×400：限高生效且面板可滚动', m2.t >= 0 && m2.b <= m2.vh && m2.w <= m2.vw
-        && m2.canScroll === true && m2.overflowY === 'auto', m2);
+    ok('Q15 手机矮屏 375×400：限高生效、条件区可滚动、操作栏不被裁剪', m2.t >= 0 && m2.b <= m2.vh && m2.w <= m2.vw
+        && m2.railScroll === true && m2.railOverflow === 'auto' && m2.actionsIn && m2.actionsVisible !== 'none', m2);
     await page.evaluate(() => window.__isomerPresearch.close());
     await page.setViewportSize({ width: 1289, height: 896 });
     await page.waitForTimeout(300);
