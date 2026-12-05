@@ -670,6 +670,58 @@
         }
         select option { background: #16171b; color: var(--text); }
 
+        /* 顶栏「视图」下拉面板（2026-12-05：视图开关从检查器移到界面上方） */
+        #view-panel {
+            position: fixed;
+            top: calc(var(--topbar-h) + 6px);
+            left: 0;
+            z-index: 140;
+            width: min(280px, calc(100vw - 16px));
+            display: none;
+            padding: 8px 10px 10px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--r-card);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+        }
+        #view-panel .view-panel-head {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            height: 28px;
+            margin: -2px 0 4px;
+            padding: 0 2px 6px;
+            border-bottom: 1px solid var(--rule);
+        }
+        #view-panel .view-panel-title {
+            font-size: var(--fs-xs);
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            color: var(--faint);
+            user-select: none;
+        }
+        #view-panel .view-panel-close {
+            margin-left: auto;
+            width: 22px; height: 22px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            border: 0;
+            border-radius: var(--r-chip);
+            background: transparent;
+            color: var(--faint);
+            cursor: pointer;
+        }
+        #view-panel .view-panel-close:hover { background: var(--active); color: var(--text); }
+        #view-panel .toggle-row { height: 28px; }
+        #view-panel .select-row {
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid var(--rule);
+        }
+        #btn-view-panel[aria-expanded="true"] { background: var(--active); color: var(--text); }
+
         /* ================================================================
            6. 生成抽屉（右侧 360px，非模态）
            ================================================================ */
@@ -1794,6 +1846,9 @@
         @media (min-width: 700px) and (max-width: 899px) {
             #inspect-panel:not(.collapsed),
             #build-panel:not(.collapsed) { /* 展开态由 JS 保证同一时刻只有一个 */ }
+            /* 2026-12-05：顶栏加入「视图」键后，700-899 的带字按钮在 700px 处会挤出
+               顶栏 21px（动作区内容 34px）——收紧内边距与图标间距即可放下，标签照常显示 */
+            .tb-btn { padding: 0 4px; gap: 3px; }
         }
 
         @media (max-width: 699px) {
@@ -1861,14 +1916,18 @@
             #build-panel.collapsed .panel-caret,
             #inspect-panel.collapsed .panel-caret { margin-left: auto; margin-top: 0; }
             #mobilebar { display: flex; }
-            #molecule-name { max-width: 30vw; }
+            #molecule-name { max-width: 30vw; flex: 0 1 auto; }
             .brand { display: none; }
             .topbar-sep { display: none; }
             .tb-label { display: none; }
-            .tb-btn { width: var(--control-h); padding: 0; }
-            .tb-sep { margin: 0 2px; }
+            /* 2026-12-05：顶栏新增「视图」按钮后共 10 个图标键，≤699 固定 28px 宽
+               （原 32px 会让按钮被 flex 挤到 27px 且分子名仍只剩 67px）；
+               28×32 与既有 9 键时代约 28.9px 的实际宽度一致，分子名仍有空间 */
+            .tb-btn { width: 28px; flex: 0 0 28px; padding: 0; }
+            /* 分隔线在手机上让位给分子名（两条共 10px，隐藏后完整显示「未命名」的前 3-4 字） */
+            .tb-sep { display: none; }
             #topbar { gap: 4px; padding: 0 10px 0 18px; }
-            #topbar-actions { gap: 0; }
+            #topbar-actions { gap: 0; flex: 0 0 auto; }
             /* 抽屉在手机上降级为底部抽屉 */
             #input-panel {
                 top: auto;
@@ -1967,6 +2026,7 @@
             <button class="tb-btn tb-icon" id="btn-undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><span class="ui-ic" data-icon="undo-2" data-size="15"></span></button>
             <button class="tb-btn tb-icon" id="btn-redo" title="恢复 (Ctrl+Y)" aria-label="恢复"><span class="ui-ic" data-icon="redo-2" data-size="15"></span></button>
             <button class="tb-btn tb-icon" id="btn-lock-molecule" title="锁定分子结构（禁止拖动/编辑）(L)" aria-label="锁定分子结构" aria-pressed="false"><span class="ui-ic" data-icon="lock-open" data-size="15"></span></button>
+            <button class="tb-btn" id="btn-view-panel" title="视图设置：显示开关与原子材质" aria-haspopup="dialog" aria-expanded="false" aria-controls="view-panel"><span class="ui-ic" data-icon="sliders-horizontal" data-size="15"></span><span class="tb-label">视图</span></button>
             <span class="tb-sep" aria-hidden="true"></span>
             <button class="tb-btn tb-primary" id="btn-optimize-all" title="全局同步优化 (Shift+O)"><span class="ui-ic" data-icon="sparkles" data-size="14"></span><span class="tb-label">优化</span></button>
             <button class="tb-btn" id="btn-hydrogenate" title="一键补氢：按价态补足缺失的氢原子（只加氢，不改已有几何）"><span class="ui-ic" data-icon="atom" data-size="14"></span><span class="tb-label">补氢</span></button>
@@ -1977,6 +2037,53 @@
             <button class="tb-btn tb-outline" id="btn-open-input" title="生成分子（名称 / SMILES / 分子式 / 序列）"><span class="ui-ic" data-icon="flask-conical" data-size="14"></span><span class="tb-label">生成…</span></button>
         </nav>
     </header>
+
+    <!-- 顶栏「视图」下拉面板：显示开关 + 原子材质（2026-12-05 从检查器移出） -->
+    <div id="view-panel" role="dialog" aria-label="视图设置" aria-modal="false">
+        <div class="view-panel-head">
+            <span class="view-panel-title">视图</span>
+            <button type="button" class="view-panel-close" id="view-panel-close" title="关闭视图设置" aria-label="关闭视图设置"><span class="ui-ic" data-icon="x" data-size="13"></span></button>
+        </div>
+        <label class="toggle-row" title="全局优化前自动补氢">
+            <input type="checkbox" id="chk-hydro" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-hydro">自动补氢</span>
+        </label>
+        <label class="toggle-row" title="显示孤对电子云">
+            <input type="checkbox" id="chk-lp" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-lp">孤对电子</span>
+        </label>
+        <label class="toggle-row" title="显示或隐藏原子上的元素符号标签（被前方原子挡住时自动隐藏）">
+            <input type="checkbox" id="chk-labels" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-labels">原子标签</span>
+        </label>
+        <label class="toggle-row" title="拖动时吸附 0.25Å 网格 (G)">
+            <input type="checkbox" id="chk-grid" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-grid">网格吸附</span>
+        </label>
+        <label class="toggle-row" title="离域 π 键体系（杂化 + VSEPR）">
+            <input type="checkbox" id="chk-deloc" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-deloc">离域 π 键</span>
+        </label>
+        <label class="toggle-row" title="高亮离域 π 体系">
+            <input type="checkbox" id="chk-pi" />
+            <span class="switch"></span>
+            <span class="toggle-name" id="btn-toggle-pi">π 高亮</span>
+        </label>
+        <div class="select-row">
+            <span>原子材质</span>
+            <select id="atom-style-select" aria-label="原子材质">
+                <option value="glow">自发光</option>
+                <option value="classic">经典光泽</option>
+                <option value="metal">金属质感</option>
+                <option value="toon">卡通扁平</option>
+            </select>
+        </div>
+    </div>
 
     <!-- ============================ 三栏工作台 ============================ -->
     <div id="shell">
@@ -2079,48 +2186,6 @@
                 <section class="ins-sec">
                     <div class="ins-sec-head">环</div>
                     <div id="ins-rings"></div>
-                </section>
-                <section class="ins-sec">
-                    <div class="ins-sec-head">视图</div>
-                    <label class="toggle-row" title="全局优化前自动补氢">
-                        <input type="checkbox" id="chk-hydro" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-hydro">自动补氢</span>
-                    </label>
-                    <label class="toggle-row" title="显示孤对电子云">
-                        <input type="checkbox" id="chk-lp" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-lp">孤对电子</span>
-                    </label>
-                    <label class="toggle-row" title="显示或隐藏原子上的元素符号标签（被前方原子挡住时自动隐藏）">
-                        <input type="checkbox" id="chk-labels" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-labels">原子标签</span>
-                    </label>
-                    <label class="toggle-row" title="拖动时吸附 0.25Å 网格 (G)">
-                        <input type="checkbox" id="chk-grid" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-grid">网格吸附</span>
-                    </label>
-                    <label class="toggle-row" title="离域 π 键体系（杂化 + VSEPR）">
-                        <input type="checkbox" id="chk-deloc" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-deloc">离域 π 键</span>
-                    </label>
-                    <label class="toggle-row" title="高亮离域 π 体系">
-                        <input type="checkbox" id="chk-pi" />
-                        <span class="switch"></span>
-                        <span class="toggle-name" id="btn-toggle-pi">π 高亮</span>
-                    </label>
-                    <div class="select-row">
-                        <span>原子材质</span>
-                        <select id="atom-style-select" aria-label="原子材质">
-                            <option value="glow">自发光</option>
-                            <option value="classic">经典光泽</option>
-                            <option value="metal">金属质感</option>
-                            <option value="toon">卡通扁平</option>
-                        </select>
-                    </div>
                 </section>
             </div>
         </aside>
@@ -2454,8 +2519,8 @@
             <h3><span class="ui-ic" data-icon="lightbulb" data-size="13"></span> 提示</h3>
             <p>选中原子后出现三轴手柄；拖彩色轴时画布上方显示实时位移；接近可成键的原子时会发光提醒。单击原子 = 选中，按住拖动 = 移动。</p>
             <p>顶栏「异构体」按画布上分子的完整分子式（自动计入隐式氢）检索同分异构体；结果面板可勾选并生成候选结构。</p>
-            <p>顶栏「补氢」一键按价态补足缺失的氢原子（只加氢、不改已有几何）；「视图 → 自动补氢」开关则是在全局优化前自动补氢。</p>
-            <p>「视图 → 原子标签」可随时隐藏场景中的元素符号；标签被前方原子挡住时会自动隐藏，符合透视关系。</p>
+            <p>顶栏「补氢」一键按价态补足缺失的氢原子（只加氢、不改已有几何）；顶栏「视图」里的「自动补氢」开关则是在全局优化前自动补氢。</p>
+            <p>顶栏「视图」里的「原子标签」可随时隐藏场景中的元素符号；标签被前方原子挡住时会自动隐藏，符合透视关系。</p>
 <p>名称检索依次查询：RCSB PDB 实验结构（蛋白名/UniProt accession 如 P01308）→ AlphaFold DB 预测模型（2 亿+ 蛋白）→ PubChem 3D（小分子，保留立体标记区分立体异构体）→ CACTUS 3D 生成（PubChem 无 3D 的分子，如鞘磷脂）→ ChEMBL（CHEMBLxxx ID 或活性分子名）。名称命中多个立体异构体时会像多 CID 一样弹候选面板供选择。PDB 结构会自动按价态补氢并推断芳香环。</p>
         </div>
     </div>
@@ -2502,6 +2567,7 @@
             'redo-2': '<path d="m15 14 5-5-5-5" /> <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" />',
             'book-open': '<path d="M12 5v16" /> <path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" />',
             'settings': '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" />',
+            'sliders-horizontal': '<line x1="21" x2="14" y1="4" y2="4" /> <line x1="10" x2="3" y1="4" y2="4" /> <line x1="21" x2="12" y1="12" y2="12" /> <line x1="8" x2="3" y1="12" y2="12" /> <line x1="21" x2="16" y1="20" y2="20" /> <line x1="12" x2="3" y1="20" y2="20" /> <line x1="14" x2="14" y1="2" y2="6" /> <line x1="8" x2="8" y1="10" y2="14" /> <line x1="16" x2="16" y1="18" y2="22" />',
             'sparkles': '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" />',
             'trash-2': '<path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />',
             'flask-conical': '<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /> <path d="M6.453 15h11.094" /> <path d="M8.5 2h7" />',
@@ -5881,6 +5947,7 @@ isOptimizing = false;
                 const helpCard = document.getElementById('help-card');
                 const close = () => { ddFadeHide(overlay, [{ opacity: 1 }, { opacity: 0 }]); };
                 helpBtn.addEventListener('click', () => {
+                    setViewPanelOpen(false, { animate: false });
                     overlay.style.display = 'flex';
                     ddFadeShow(overlay, [{ opacity: 0 }, { opacity: 1 }]);
                     if (helpCard) ddFadeShow(helpCard, [
@@ -8151,6 +8218,90 @@ isOptimizing = false;
                 showToast('原子材质: ' + (meta[want] || want), 1600);
             }
         });
+
+        // ===== 顶栏「视图」下拉面板（2026-12-05：视图开关从检查器移到界面上方）=====
+        // 面板锚在触发按钮下方并水平夹取在视口内；点面板外 / Esc 收起。
+        // 开合复用 ddFadeShow/ddFadeHide（与其它浮层同一套动画）。
+        function isViewPanelOpen() {
+            const panel = document.getElementById('view-panel');
+            return !!panel && panel.classList.contains('open');
+        }
+        function positionViewPanel() {
+            const panel = document.getElementById('view-panel');
+            const btn = document.getElementById('btn-view-panel');
+            if (!panel || !btn) return;
+            const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+            const w = Math.min(280, Math.max(180, vw - 16));
+            const br = btn.getBoundingClientRect();
+            let left = br.right - w;
+            left = Math.max(8, Math.min(left, vw - w - 8));
+            panel.style.left = Math.round(left) + 'px';
+        }
+        function setViewPanelOpen(open, opts) {
+            const panel = document.getElementById('view-panel');
+            const btn = document.getElementById('btn-view-panel');
+            if (!panel || !btn) return;
+            const want = !!open;
+            if (want === panel.classList.contains('open')) return;
+            if (want) {
+                positionViewPanel();
+                panel.classList.add('open');
+                btn.setAttribute('aria-expanded', 'true');
+                const wasShown = ddIsShown(panel);
+                panel.style.display = 'block';
+                ddToken(panel);   // 收起动画未播完又打开：作废旧回调，避免它把面板藏掉
+                if (!wasShown && !(opts && opts.animate === false)) {
+                    ddFadeShow(panel, [
+                        { opacity: 0, transform: 'translateY(-6px) scale(.985)' },
+                        { opacity: 1, transform: 'none' }
+                    ]);
+                }
+            } else {
+                panel.classList.remove('open');
+                btn.setAttribute('aria-expanded', 'false');
+                if (opts && opts.animate === false) {
+                    panel.style.display = 'none';
+                } else {
+                    ddFadeHide(panel, [
+                        { opacity: 1, transform: 'none' },
+                        { opacity: 0, transform: 'translateY(-6px) scale(.985)' }
+                    ]);
+                }
+            }
+        }
+        (function initViewPanel() {
+            const btn = document.getElementById('btn-view-panel');
+            const closeBtn = document.getElementById('view-panel-close');
+            if (!btn) return;
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                setViewPanelOpen(!isViewPanelOpen());
+            });
+            if (closeBtn) closeBtn.addEventListener('click', () => setViewPanelOpen(false));
+            const reposition = () => { if (isViewPanelOpen()) positionViewPanel(); };
+            window.addEventListener('resize', reposition);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', reposition);
+        })();
+        window.__viewPanel = {
+            open: () => setViewPanelOpen(true),
+            close: () => setViewPanelOpen(false),
+            toggle: () => setViewPanelOpen(!isViewPanelOpen()),
+            isOpen: isViewPanelOpen,
+            position: positionViewPanel,
+            state: () => {
+                const panel = document.getElementById('view-panel');
+                const btn = document.getElementById('btn-view-panel');
+                if (!panel) return null;
+                return {
+                    open: panel.classList.contains('open'),
+                    display: getComputedStyle(panel).display,
+                    left: panel.style.left,
+                    width: Math.round(panel.getBoundingClientRect().width),
+                    ariaExpanded: btn ? btn.getAttribute('aria-expanded') : null,
+                    rows: panel.querySelectorAll('.toggle-row').length
+                };
+            }
+        };
 
         // 勾选框同步：点击勾选框触发对应切换逻辑
         document.getElementById('chk-hydro').addEventListener('change', function() {
@@ -15935,7 +16086,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
             const open = !el.classList.contains('sheet-open');
             closeMobileSheets();
             endSheetHiding();
-            if (open) el.classList.add('sheet-open');
+            if (open) {
+                setViewPanelOpen(false, { animate: false });
+                el.classList.add('sheet-open');
+            }
             const btn = document.querySelector(`#mobilebar .mb-btn[data-sheet="${name}"]`);
             if (btn) btn.classList.toggle('active', open);
         }
@@ -16098,6 +16252,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             if (openBtn) openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             if (open) {
                 try { closeMobileSheets(); } catch (e) {}
+                setViewPanelOpen(false, { animate: false });   // 抽屉与顶栏视图面板不同时展开
             } else {
                 hideFormulaKeypad();   // 收起抽屉时同步收起分子式小键盘（防悬空浮层）
             }
@@ -16126,7 +16281,8 @@ if (smilesInput) smilesInput.value = smilesToUse;
         })();
 
         // Escape 分层关闭（2026-10-27 重设计）：浮层按层级从内到外关闭，最外层才是生成抽屉。
-        // 顺序：键线式查看器 → 异构体弹窗 → 检索前筛选 → 分子式小键盘 → 帮助浮层 → 生成抽屉。
+        // 顺序：键线式查看器 → SMILES 小键盘 → 异构体弹窗 → 检索前筛选 → 分子式小键盘
+        //       → 顶栏「视图」面板 → 帮助浮层 → 生成抽屉。
         // 查看器开在异构体弹窗之上，必须先关查看器：否则 hideIsomerPanel() 会连带
         // hideSkeletalLightbox()，一次 Esc 关两层（缩略图点开的验证 F7/G2 全落空的根因）。
         // 查看器/检索前筛选各有自己的 keydown，这里 return 让它们处理，避免重复触发动画。
@@ -16150,6 +16306,8 @@ if (smilesInput) smilesInput.value = smilesToUse;
             if (presearch && isofElVisible(presearch)) return;   // 由 10209 的处理器关闭
             const keypad = document.getElementById('formula-keypad');
             if (keypad && getComputedStyle(keypad).display !== 'none') { e.preventDefault(); hideFormulaKeypad(); return; }
+            // 顶栏「视图」面板：在帮助/抽屉之上，但低于各类弹窗与小键盘
+            if (isViewPanelOpen()) { e.preventDefault(); setViewPanelOpen(false); return; }
             const help = document.getElementById('help-overlay');
             if (help && getComputedStyle(help).display !== 'none') {
                 e.preventDefault();
@@ -17857,6 +18015,11 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 && !target.closest('#isomer-custom-input') && !target.closest('#isomer-pre-custom-input')
                 && !target.closest('#isomer-custom-keypad-btn') && !target.closest('#isomer-pre-custom-keypad-btn')) {
                 hideSmilesKeypad();
+            }
+            // 顶栏「视图」面板：点面板内部与触发按钮之外收起（触发按钮是开关本身）
+            if (isViewPanelOpen()
+                && !target.closest('#view-panel') && !target.closest('#btn-view-panel')) {
+                setViewPanelOpen(false);
             }
         };
         document.addEventListener('mousedown', (e) => _collapseCornerDropdowns(e.target), true);
