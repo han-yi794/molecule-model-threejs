@@ -269,22 +269,27 @@ class AssertionCollector {
             step('A9 过渡未播完又打开的竞态', ac, `drawer=${i.transform} build=${br.w}`);
         }
 
-        // ---------- A10 原生 select 的「点别处收起」未被动画影响 ----------
+        // ---------- A10 视图面板内原生 select 的「点别处收起」未被动画影响 ----------
         {
             const ac = new AssertionCollector();
+            await page.click('#btn-view-panel');
+            await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
             await page.focus('#atom-style-select');
             const f1 = await page.evaluate(() => document.activeElement && document.activeElement.id);
             await page.mouse.click(700, 500);
             await page.waitForTimeout(200);
+            await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
             const f2 = await page.evaluate(() => document.activeElement && document.activeElement.id);
             const ins = await page.evaluate(() => ({
                 body: getComputedStyle(document.getElementById('inspect-body')).display,
-                panel: getComputedStyle(document.getElementById('inspect-panel')).display
+                panel: getComputedStyle(document.getElementById('inspect-panel')).display,
+                viewOpen: document.getElementById('view-panel').classList.contains('open')
             }));
             ac.ok(f1 === 'atom-style-select', `select 获得焦点（${f1}）`);
             ac.ok(f2 !== 'atom-style-select', `点画布后 select 失焦（${f2}）`);
             ac.ok(ins.body !== 'none' && ins.panel !== 'none', `检查器常驻不被收起（body=${ins.body}）`);
-            step('A10 原生 select 失焦（检查器常驻）', ac);
+            ac.ok(ins.viewOpen === false, `点画布后视图面板收起（open=${ins.viewOpen}）`);
+            step('A10 视图面板 select 失焦（面板收起、检查器常驻）', ac);
         }
 
         // ---------- A11 手机底部抽屉开合过渡 ----------

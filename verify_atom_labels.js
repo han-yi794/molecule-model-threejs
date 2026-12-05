@@ -1,9 +1,9 @@
-// 验证：检查器「视图 → 原子标签」开关 + 标签被前方原子遮挡（球棍模型4.html）
+// 验证：顶栏「视图 → 原子标签」开关 + 标签被前方原子遮挡（球棍模型4.html）
 // 运行: cmd /c "node verify_atom_labels.js > verify_atom_labels.log 2>&1"
 // 前置: 仓库根目录已起 python -m http.server 8000
 //
 // 覆盖：
-//   L1 DOM/接口就绪（chk-labels 在视图段、视图共 6 行、__atomLabels/__atomLabelOcclusion）
+//   L1 DOM/接口就绪（chk-labels 在顶栏「视图」面板、视图共 6 行、__atomLabels/__atomLabelOcclusion）
 //   L2 默认开启：甲烷 5 个标签可见
 //   L3 真实鼠标点行文字关闭 / 点滑块开启（整行可点、无双重翻转）
 //   L4 关闭时新生成分子不建标签；开启后对既有分子懒补建
@@ -65,14 +65,15 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     const l1 = await page.evaluate(() => {
         const chk = document.getElementById('chk-labels');
         const name = document.getElementById('btn-toggle-labels');
-        const body = document.getElementById('inspect-body');
-        const rows = [...document.querySelectorAll('#inspect-body .ins-sec .toggle-row')];
+        const panel = document.getElementById('view-panel');
+        const rows = [...document.querySelectorAll('#view-panel .toggle-row')];
         const labelsRowIdx = rows.findIndex(r => r.contains(chk));
         return {
             hasChk: !!chk,
             hasName: !!name,
             nameText: name ? name.textContent : '',
-            inBody: !!(chk && body && body.contains(chk)),
+            inPanel: !!(chk && panel && panel.contains(chk)),
+            inTopbarPanel: !!document.querySelector('#topbar #btn-view-panel'),
             rowCount: rows.length,
             rowIds: rows.map(r => (r.querySelector('input[type=checkbox]') || {}).id || ''),
             labelsRowIdx,
@@ -81,8 +82,8 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
             occInterval: window.__atomLabelOcclusion ? window.__atomLabelOcclusion.intervalMs : 0
         };
     });
-    ok('L1 视图段「原子标签」开关（第 3 行，共 6 行）+ 调试接口就绪',
-        l1.hasChk && l1.hasName && l1.nameText === '原子标签' && l1.inBody
+    ok('L1 顶栏「视图」面板「原子标签」开关（第 3 行，共 6 行）+ 调试接口就绪',
+        l1.hasChk && l1.hasName && l1.nameText === '原子标签' && l1.inPanel && l1.inTopbarPanel
         && l1.rowCount === 6 && l1.rowIds[2] === 'chk-labels' && l1.rowIds[1] === 'chk-lp'
         && l1.sub === 'get,set,toggle,state'
         && l1.occKeys === 'intervalMs,update,stats,reset' && l1.occInterval > 0, l1);
@@ -98,6 +99,11 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
         && l2st.checked === true && l2st.rowOn === true && l2st.sparse === false, { dom: l2dom, st: l2st });
 
     // ---------------- L3 整行可点（真实鼠标）----------------
+    const openViewPanel = async () => {
+        await page.evaluate(() => window.__viewPanel.open());
+        await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
+    };
+    await openViewPanel();
     await clickRow('#btn-toggle-labels');                 // 点文字 → 关
     const l3off = { dom: await domLabels(), st: await lblState() };
     await clickRow('#chk-labels ~ .switch');              // 点滑块 → 开
@@ -210,6 +216,7 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
         l6on.total === 5 && l6on.shown === 5, l6on);
 
     // ---------------- L7 与既有开关互不干扰 ----------------
+    await openViewPanel();
     const l7before = await page.evaluate(() => ({
         hydro: document.getElementById('chk-hydro').checked,
         lp: document.getElementById('chk-lp').checked,

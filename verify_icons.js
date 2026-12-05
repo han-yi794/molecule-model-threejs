@@ -179,19 +179,22 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             ac.ok(r3.bad.length === 0, `无残留符号（发现：${r3.bad.join(' | ')}）`);
             ac.ok(r3.helpBtnText === '', `btn-help 文本为空（实际 "${r3.helpBtnText}"）`);
-            ac.ok(r3.bothPi.length === 1, `唯一 btn-toggle-pi（检查器视图段）无符号（"${r3.bothPi.join(' / ')}"）`);
+            ac.ok(r3.bothPi.length === 1, `唯一 btn-toggle-pi（顶栏「视图」面板）无符号（"${r3.bothPi.join(' / ')}"）`);
             push('I3 文本无残留 emoji/符号', ac.failed === 0,
                 `pi="${r3.bothPi.join(' / ')}" help="${r3.helpBtnText}" | ${ac.failures.join('；')}`);
         }
 
         // ---------- I4 视图开关：28×16 滑块，勾选后滑块右移 + 琥珀描边 ----------
         {
+            // 2026-12-05：开关移到顶栏「视图」下拉面板，先展开
+            await page.evaluate(() => window.__viewPanel.open());
+            await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
             const readSwitch = () => page.evaluate(() => {
                 const chk = document.getElementById('chk-grid');
                 const sw = chk.nextElementSibling;
                 const cs = getComputedStyle(sw);
                 const af = getComputedStyle(sw, '::after');
-                return { w: Math.round(parseFloat(cs.width)), h: Math.round(parseFloat(cs.height)), border: cs.borderTopColor, knob: af.transform, knobBg: af.backgroundColor, checked: chk.checked, cls: sw.className, rows: document.querySelectorAll('#inspect-body .toggle-row .switch').length };
+                return { w: Math.round(parseFloat(cs.width)), h: Math.round(parseFloat(cs.height)), border: cs.borderTopColor, knob: af.transform, knobBg: af.backgroundColor, checked: chk.checked, cls: sw.className, rows: document.querySelectorAll('#view-panel .toggle-row .switch').length };
             });
             await page.evaluate(() => { document.getElementById('chk-grid').checked = false; });
             await page.waitForTimeout(260);
@@ -207,6 +210,9 @@ class AssertionCollector {
             ac.ok(on.border !== off.border && /240, 180, 90/.test(on.border), `勾选后描边变琥珀（${off.border} → ${on.border}）`);
             ac.ok(on.knobBg !== off.knobBg, `勾选后滑块变亮（${off.knobBg} → ${on.knobBg}）`);
             push('I4 视图开关滑块（28×16，勾选右移 + 琥珀描边）', ac.failed === 0, JSON.stringify({ off, on }) + ' | ' + ac.failures.join('；'));
+            // 收起视图面板，避免遮挡后续检查器头部点击
+            await page.evaluate(() => window.__viewPanel.close());
+            await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
         }
 
         // ---------- I5 折叠交互：面板 caret 翻转 + 抽屉开合 ----------

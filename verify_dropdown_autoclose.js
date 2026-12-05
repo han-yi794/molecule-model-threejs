@@ -151,22 +151,30 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             && mbActive.every(b => !b.active),
             { open: d8a.inputOpen, closed: !d8b.inputOpen, mb: mbActive });
 
-        // D9 原生 select：点画布仍失焦，检查器常驻不收起
+        // D9 视图面板内原生 select：点画布仍失焦，面板收起、检查器常驻
         await page.setViewportSize({ width: 1289, height: 896 });
         await page.waitForTimeout(420);
+        await page.click('#btn-view-panel');
+        await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
+        const d9vp = await page.evaluate(() => window.__viewPanel.state());
         await page.click('#atom-style-select');
         await page.waitForTimeout(240);
         const d9a = await state();
         await clickCanvas();
+        await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
         const d9b = await state();
         const ins = await page.evaluate(() => ({
             body: getComputedStyle(document.getElementById('inspect-body')).display,
-            panel: getComputedStyle(document.getElementById('inspect-panel')).display
+            panel: getComputedStyle(document.getElementById('inspect-panel')).display,
+            viewOpen: document.getElementById('view-panel').classList.contains('open'),
+            viewDisplay: getComputedStyle(document.getElementById('view-panel')).display
         }));
-        step('D9 原生 select 点画布失焦 + 检查器常驻',
-            d9a.active === 'atom-style-select' && d9b.active !== 'atom-style-select'
+        step('D9 视图面板内原生 select 点画布失焦 + 面板收起 + 检查器常驻',
+            d9vp.open && d9vp.display === 'block'
+            && d9a.active === 'atom-style-select' && d9b.active !== 'atom-style-select'
+            && !ins.viewOpen && ins.viewDisplay === 'none'
             && ins.body !== 'none' && ins.panel !== 'none',
-            { openActive: d9a.active, afterCanvas: d9b.active, inspect: ins });
+            { openActive: d9a.active, afterCanvas: d9b.active, viewPanel: d9vp, inspect: ins });
 
         // D10 面板折叠状态不被点画布影响
         await page.evaluate(() => window.__panels.set('build', true));

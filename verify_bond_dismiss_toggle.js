@@ -51,7 +51,12 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
         };
     }, id);
 
-    const rowInfo = await page.evaluate(() => [...document.querySelectorAll('#inspect-body .toggle-row')].map(r => {
+    // 2026-12-05：视图开关移到顶栏「视图」下拉面板——先展开再测量
+    await page.evaluate(() => window.__viewPanel.open());
+    await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
+    await page.waitForTimeout(120);
+
+    const rowInfo = await page.evaluate(() => [...document.querySelectorAll('#view-panel .toggle-row')].map(r => {
         const input = r.querySelector('input');
         const sw = r.querySelector('.switch');
         const name = r.querySelector('.toggle-name');
@@ -65,7 +70,7 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
             nb: { x: nb.x, y: nb.y, w: nb.width, h: nb.height }
         };
     }));
-    check('T0 检查器视图段共 6 个开关行', rowInfo.length === 6, JSON.stringify(rowInfo.map(r => r.id)));
+    check('T0 顶栏「视图」面板共 6 个开关行', rowInfo.length === 6, JSON.stringify(rowInfo.map(r => r.id)));
 
     const pointsOf = (r) => [
         { at: '左内边距', x: r.row.x + 3, y: r.row.y + r.row.h / 2 },
@@ -152,6 +157,9 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
         await page.evaluate(() => { if (window.__delocPiMode()) window.__setDelocPiMode(false); });
         await page.waitForTimeout(400);
     }
+    // 收起视图面板，后续画布/检查器点击测试不受浮层影响
+    await page.evaluate(() => window.__viewPanel.close());
+    await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
 
     // ---------- 工具：生成分子 / 找屏幕上的单键 ----------
     const genButane = async () => {

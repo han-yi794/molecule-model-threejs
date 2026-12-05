@@ -1,7 +1,7 @@
-// verify_help.js — 帮助浮层 + 视图段并入检查器 验证（2026-10-27 重设计，替代 verify_guide_panel.js）
+// verify_help.js — 帮助浮层 + 顶栏「视图」面板 验证（2026-10-27 重设计，替代 verify_guide_panel.js）
 // 覆盖：#guide-panel / #settings-panel 已删除；顶栏 #btn-help 打开 #help-overlay 操作指南
 //       （鼠标 / 快捷键 / 拖动方式 / 提示 四段 + Esc 说明）；✕、点暗背景、Escape 三种关闭；
-//       视图开关（自动补氢/孤对/原子标签/网格/离域π/π高亮 + 原子材质）已在检查器「视图」段；
+//       视图开关（自动补氢/孤对/原子标签/网格/离域π/π高亮 + 原子材质）在顶栏「视图」下拉面板；
 //       390 手机浮层不超屏且卡片可滚动；零 console 错误。
 // 运行：cmd /c "node verify_help.js > out.json 2>&1"（timeout 900000ms）
 const { chromium } = require('playwright');
@@ -113,25 +113,33 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             h4 && h5 && h6a && !h6b && drawerAfterEsc === false,
             { closeBtn: h4, backdrop: h5, escape: { before: h6a, after: h6b }, drawer: drawerAfterEsc });
 
-        // H7 视图开关已在检查器「视图」段（设置面板合并）
+        // H7 视图开关已移到顶栏「视图」下拉面板（2026-12-05）
+        await page.click('#btn-view-panel');
+        await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
         const h7 = await page.evaluate(() => {
+            const vp = document.getElementById('view-panel');
             const ins = document.getElementById('inspect-panel');
-            const heads = [...ins.querySelectorAll('.ins-sec-head')].map(h => h.textContent.trim());
-            const has = (id) => !!ins.querySelector('#' + id);
+            const inVp = (id) => { const el = document.getElementById(id); return !!el && !!el.closest('#view-panel'); };
             const sel = document.getElementById('atom-style-select');
             return {
-                heads,
-                toggles: ['btn-toggle-hydro', 'btn-toggle-lp', 'btn-toggle-labels', 'btn-toggle-grid', 'btn-toggle-deloc', 'btn-toggle-pi'].filter(has),
-                styleSelect: !!sel && !!sel.closest('#inspect-panel'),
+                open: window.__viewPanel.state().open,
+                display: getComputedStyle(vp).display,
+                hasTrigger: !!document.querySelector('#topbar #btn-view-panel'),
+                heads: [...ins.querySelectorAll('.ins-sec-head')].map(h => h.textContent.trim()),
+                toggles: ['btn-toggle-hydro', 'btn-toggle-lp', 'btn-toggle-labels', 'btn-toggle-grid', 'btn-toggle-deloc', 'btn-toggle-pi'].filter(inVp).length,
+                styleSelect: !!sel && !!sel.closest('#view-panel'),
                 styleOptions: sel ? sel.options.length : 0,
-                outsidePanel: ['btn-toggle-hydro', 'btn-toggle-lp', 'btn-toggle-labels', 'btn-toggle-grid', 'btn-toggle-deloc', 'btn-toggle-pi', 'atom-style-select']
-                    .filter(id => { const el = document.getElementById(id); return el && !el.closest('#inspect-panel'); })
+                leftovers: ['btn-toggle-hydro', 'btn-toggle-lp', 'btn-toggle-labels', 'btn-toggle-grid', 'btn-toggle-deloc', 'btn-toggle-pi', 'atom-style-select']
+                    .filter(id => { const el = document.getElementById(id); return el && !el.closest('#view-panel'); })
             };
         });
-        step('H7 视图开关全部并入检查器「视图」段（6 个开关 + 原子材质 4 选项）',
-            h7.heads.includes('视图') && h7.toggles.length === 6 && h7.styleSelect && h7.styleOptions === 4
-            && h7.outsidePanel.length === 0,
+        step('H7 顶栏「视图」面板：6 个开关 + 原子材质 4 选项（检查器不再有视图段）',
+            h7.open && h7.display === 'block' && h7.hasTrigger && !h7.heads.includes('视图')
+            && h7.toggles === 6 && h7.styleSelect && h7.styleOptions === 4
+            && h7.leftovers.length === 0,
             h7);
+        await page.evaluate(() => window.__viewPanel.close());
+        await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 5000 });
 
         // H8 390×844：浮层与卡片不超屏，卡片可滚动
         await page.setViewportSize({ width: 390, height: 844 });
