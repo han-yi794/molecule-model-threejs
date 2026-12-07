@@ -7,6 +7,8 @@
 // 断言：
 //   K1 键盘结构：19 元素 + 10 下标数字 = 29 键（分区容器存在）
 //   K2 键点击追加到分子式框（C+₂ → "C₂"）且焦点保持在输入框
+//   K2b 光标中部插入（2026-12-07）：真实方向键把光标移到中部、按键插入到光标处（不是追加到末尾）、
+//      连续按键顺序正确、退格删除光标前字符、有选区时替换选区
 //   K3 桌面：键盘位于输入框正下方且完全在视口内
 //   K4 Escape 关闭 / 点输入框重开 / ✕ 关闭
 //   K5 手机 375×667：键盘完全在屏内、宽度受限、键位触摸高度 ≥32、点键仍可输入
@@ -15,7 +17,7 @@
 //   K8 收起输入面板时键盘同步收起
 //   K9 拖动标题栏移动键盘（真实鼠标）：拖动中保持展开、位移生效、焦点保持、按键仍可用、
 //      重新弹出保持位置、resetPosition 回锚定；关闭按钮不是拖动把手
-//   K10 手机触摸拖动（CDP touch 事件）：触摸可移动、不超出屏幕
+//   K10 手机触摸拖动（CDP touch 事件）：触摸可移动、不超出屏幕；触摸端点键按光标插入（首次触摸）
 //   S1 原子库只剩原子卡片（8 张）+ 提示文字，按钮/下拉（含拖动方式）数量 0
 //   S2 已移除元素不存在；#btn-toggle-pi 全文档唯一且在顶栏「视图」面板
 //   S3 检查器 π 开关仍可切换；原子生成/自测入口无回归（__diag.generate + window.runAllExamplesAndTests）
@@ -130,6 +132,65 @@ class AssertionCollector {
             ac.ok(r.v === 'C₂', `输入值 C₂（实际 "${r.v}"）`);
             ac.ok(r.focused === 'formula-input', `焦点仍在输入框（实际 ${r.focused}）`);
             push('K2 键点击追加 + 焦点保持', ac.failed === 0, `value="${r.v}" focus=${r.focused} | ${ac.failures.join('；')}`);
+        }
+
+        // ---------- K2b 光标中部插入 / 连续输入 / 中部退格 / 选区替换（2026-12-07） ----------
+        {
+            // 真实键盘把光标移到中部：← 曾被键线式大图 handler 全局吞掉（内联 display 判空 bug，同日修复）
+            await page.fill('#formula-input', 'CH4');
+            await page.click('#formula-input');
+            await page.keyboard.press('End');                            // 真实鼠标点选位置不定，先定位到末尾（"CH4" 长度 3）
+            await page.keyboard.press('ArrowLeft');                      // 光标 3 → 2（C H | 4）
+            const arrowCaret = await page.evaluate(() => document.getElementById('formula-input').selectionStart);
+            await page.click('#formula-keypad-els .fkp-key >> nth=2');   // N
+            const arrowMid = await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, s: inp.selectionStart };
+            });
+            await page.fill('#formula-input', 'CH4');
+            await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                inp.focus();
+                inp.setSelectionRange(2, 2);   // C H | 4，光标在中部
+            });
+            await page.click('#formula-keypad-els .fkp-key >> nth=2');   // N
+            const mid = await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, s: inp.selectionStart, e: inp.selectionEnd };
+            });
+            await page.click('#formula-keypad-nums .fkp-key >> nth=2');  // ₂
+            const mid2 = await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, s: inp.selectionStart, e: inp.selectionEnd };
+            });
+            await page.click('#formula-keypad-backspace');               // 退格删光标前的 ₂
+            const afterBack = await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, s: inp.selectionStart };
+            });
+            await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                inp.focus();
+                inp.setSelectionRange(0, 2);   // 选中 "CH"
+            });
+            await page.click('#formula-keypad-els .fkp-key >> nth=3');   // O 替换选区
+            const afterSel = await page.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, s: inp.selectionStart };
+            });
+            const ac = new AssertionCollector();
+            ac.ok(arrowCaret === 2, `方向键可移动光标（caret=${arrowCaret}，修复前被全局 preventDefault）`);
+            ac.ok(arrowMid.v === 'CHN4' && arrowMid.s === 3, `方向键定位后按键插入（"${arrowMid.v}" caret=${arrowMid.s}）`);
+            ac.ok(mid.v === 'CHN4', `中部插入 N，不追加到末尾（实际 "${mid.v}"）`);
+            ac.ok(mid.s === 3 && mid.e === 3, `插入后光标在新字符之后（${mid.s},${mid.e}）`);
+            ac.ok(mid2.v === 'CHN₂4', `连续按键顺序正确（实际 "${mid2.v}"）`);
+            ac.ok(mid2.s === 4 && mid2.e === 4, `下标字符插入后光标（${mid2.s},${mid2.e}）`);
+            ac.ok(afterBack.v === 'CHN4' && afterBack.s === 3, `退格删除光标前字符（"${afterBack.v}" caret=${afterBack.s}）`);
+            ac.ok(afterSel.v === 'ON4' && afterSel.s === 1, `选区被替换（"${afterSel.v}" caret=${afterSel.s}）`);
+            push('K2b 光标中部插入/连续输入/中部退格/选区替换', ac.failed === 0,
+                `mid="${mid.v}" mid2="${mid2.v}" back="${afterBack.v}" sel="${afterSel.v}" | ${ac.failures.join('；')}`);
+            // 复位为空，避免影响后续断言
+            await page.fill('#formula-input', '');
         }
 
         // ---------- K3 桌面定位（输入框下方 + 视口内） ----------
@@ -401,6 +462,25 @@ class AssertionCollector {
             await tp.evaluate(() => window.__setInputPanelOpen(true));
             await tp.evaluate(() => window.__showFormulaKeypad());
             await tp.waitForTimeout(300);
+            // 触摸端点键也按光标插入（2026-12-07）：光标在中部时不应追加到末尾。
+            // 必须放在 CDP 拖动之前做「本页首次触摸」——实测 Chromium 在 CDP 触摸拖动序列后
+            // 约半数情况会吞掉紧随其后的 tap 合成 click（touchstart/touchend 有、click 没有），
+            // 全新页面首次 tap 稳定 8/8。属测试驱动的 Chromium 手势状态，非产品缺陷。
+            await tp.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                inp.value = 'CH4';
+                inp.focus();
+                inp.setSelectionRange(2, 2);
+            });
+            try {
+                await tp.tap('#formula-keypad-els .fkp-key >> nth=2');   // N（触摸）
+                await tp.waitForFunction(
+                    () => document.getElementById('formula-input').value === 'CHN4', null, { timeout: 3000 });
+            } catch (err) {}
+            const touchMid = await tp.evaluate(() => {
+                const inp = document.getElementById('formula-input');
+                return { v: inp.value, caret: inp.selectionStart };
+            });
             const before = await tp.evaluate(() => {
                 const kp = document.getElementById('formula-keypad');
                 const r = kp.getBoundingClientRect();
@@ -433,8 +513,10 @@ class AssertionCollector {
             ac.ok(after.moved === true && after.dragging === false, `isMoved=${after.moved}，dragging 已清除=${!after.dragging}`);
             ac.ok(after.left >= 7 && after.top >= 7 && after.right <= after.vw - 7 && after.bottom <= after.vh - 7,
                 `仍在屏内（${Math.round(after.left)},${Math.round(after.top)} - ${Math.round(after.right)},${Math.round(after.bottom)} / ${after.vw}×${after.vh}）`);
-            push('K10 手机触摸拖动键盘', ac.failed === 0,
-                `before=(${Math.round(before.left)},${Math.round(before.top)}) after=(${Math.round(after.left)},${Math.round(after.top)}) | ${ac.failures.join('；')}`);
+            ac.ok(touchMid.v === 'CHN4' && touchMid.caret === 3,
+                `触摸端点键按光标插入（"${touchMid.v}" caret=${touchMid.caret}）`);
+            push('K10 手机触摸拖动键盘 + 触摸端点键光标插入', ac.failed === 0,
+                `before=(${Math.round(before.left)},${Math.round(before.top)}) after=(${Math.round(after.left)},${Math.round(after.top)}) touch="${touchMid.v}" | ${ac.failures.join('；')}`);
             await tp.close();
             await ctx.close();
         }

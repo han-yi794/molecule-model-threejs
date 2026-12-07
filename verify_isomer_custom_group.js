@@ -238,6 +238,32 @@ const { chromium } = require('playwright');
     ok('M5 小键盘真实输入 CCO、退格、确定 → chip + 收起 + 清空输入',
         m5a.owner === 'isomer' && m5a.keys === 32 && m5a.visible && m5a.inView
         && m5b === 'CCO' && m5c === 'CC' && m5d.custom[0] === 'CCO' && m5d.vis === 1 && m5e === '', { m5a, m5b, m5c, m5d, m5e });
+
+    // ============ M5b 光标中部插入 / 中部退格（2026-12-07，与分子式小键盘同款修复）============
+    await page.click('#isomer-custom-keypad-btn');
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('smiles-keypad')).display !== 'none', null, { timeout: 5000 });
+    await page.fill('#isomer-custom-input', 'CCO');
+    await page.evaluate(() => {
+        const inp = document.getElementById('isomer-custom-input');
+        inp.focus();
+        inp.setSelectionRange(1, 1);   // C | CO
+    });
+    await page.click('#smiles-keypad .fkp-key[data-smiles-key="N"]');
+    const m5bMid = await page.evaluate(() => {
+        const inp = document.getElementById('isomer-custom-input');
+        return { v: inp.value, caret: inp.selectionStart };
+    });
+    await page.click('#smiles-keypad-backspace');
+    const m5bBack = await page.evaluate(() => {
+        const inp = document.getElementById('isomer-custom-input');
+        return { v: inp.value, caret: inp.selectionStart };
+    });
+    ok('M5b SMILES 小键盘按光标插入 + 中部退格（不追加到末尾）',
+        m5bMid.v === 'CNCO' && m5bMid.caret === 2
+        && m5bBack.v === 'CCO' && m5bBack.caret === 1, { m5bMid, m5bBack });
+    await page.fill('#isomer-custom-input', '');
+    await page.click('#smiles-keypad-close');
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('smiles-keypad')).display === 'none', null, { timeout: 5000 });
     await page.click('#isomer-filter-reset');
 
     // ============ M6 Escape 分层：小键盘 → 面板 ============
