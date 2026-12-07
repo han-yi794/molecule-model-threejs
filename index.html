@@ -15434,9 +15434,16 @@ if (smilesInput) smilesInput.value = smilesToUse;
             ]);
             slbRenderCurrent();
         }
-        function hideSkeletalLightbox() {
+        function isSkeletalLightboxOpen() {
+            // 必须用 computedStyle：元素平时由样式表 display:none 隐藏，内联 style.display 为空，
+            // 直接读内联值会把「从未打开」误判成打开（历史 bug：页面加载即常驻吞掉 ←/→ 方向键，
+            // 所有输入框都没法左右移动光标）。
             const lb = document.getElementById('skeletal-lightbox');
-            if (!lb || lb.style.display === 'none') return false;
+            return !!lb && getComputedStyle(lb).display !== 'none';
+        }
+        function hideSkeletalLightbox() {
+            if (!isSkeletalLightboxOpen()) return false;
+            const lb = document.getElementById('skeletal-lightbox');
             ddFadeHide(lb, [{ opacity: 1 }, { opacity: 0 }]);
             return true;
         }
@@ -15444,13 +15451,12 @@ if (smilesInput) smilesInput.value = smilesToUse;
         window.__hideSkeletalLightbox = hideSkeletalLightbox;
         window.__skeletalLightbox = {
             state: () => {
-                const lb = document.getElementById('skeletal-lightbox');
                 const entry = _slbList[_slbIndex];
                 const cb = document.getElementById('skeletal-lightbox-pick-cb');
                 const idxEl = document.getElementById('skeletal-lightbox-index');
                 const cv = document.getElementById('skeletal-lightbox-canvas');
                 return {
-                    open: !!lb && lb.style.display !== 'none',
+                    open: isSkeletalLightboxOpen(),
                     index: _slbIndex,
                     total: _slbList.length,
                     name: entry ? entry.it.name : null,
@@ -15486,7 +15492,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             });
             lb.addEventListener('click', (e) => { if (e.target === lb) hideSkeletalLightbox(); });   // 点暗背景关闭
             window.addEventListener('keydown', (e) => {
-                if (lb.style.display === 'none') return;
+                if (!isSkeletalLightboxOpen()) return;
                 if (e.key === 'Escape') { e.preventDefault(); hideSkeletalLightbox(); }
                 else if (e.key === 'ArrowLeft') { e.preventDefault(); slbNavigate(-1); }
                 else if (e.key === 'ArrowRight') { e.preventDefault(); slbNavigate(1); }
@@ -15575,11 +15581,43 @@ if (smilesInput) smilesInput.value = smilesToUse;
             // 数字键输入 Unicode 下标（₀-₉），配合 SUBSCRIPT_DIGITS 归一化解析（2026-09）
             for (let d = 0; d <= 9; d++) nums.appendChild(mk(SUBSCRIPT_DIGITS[d], SUBSCRIPT_DIGITS[d]));
         }
+        // 光标感知插入（2026-12-07）：小键盘按键必须落在当前光标/选区处，而不是无脑追加到末尾
+        // （用户报告：光标移到分子式中部后，从小键盘输入的内容仍排到最后）。
+        // 小键盘面板 mousedown 已 preventDefault，输入框焦点与选区在点键时保持不变，这里直接读
+        // selectionStart/End：有选区时替换选区，无选区时插入光标处，插完把光标放到新内容之后；
+        // 退格删除「光标前一个字符」或整个选区（原实现固定砍末尾）。
+        function inputCaretSpan(input) {
+            const len = input.value.length;
+            let s = input.selectionStart, e = input.selectionEnd;
+            if (typeof s !== 'number' || typeof e !== 'number') { s = len; e = len; }  // 取不到选区（未聚焦/不支持）回退末尾
+            s = Math.max(0, Math.min(s, len));
+            e = Math.max(s, Math.min(e, len));
+            return { s, e };
+        }
+        function insertAtInputCaret(input, text) {
+            if (!input || !text) return;
+            const span = inputCaretSpan(input);
+            input.value = input.value.slice(0, span.s) + text + input.value.slice(span.e);
+            input.focus();
+            const caret = span.s + text.length;
+            try { input.setSelectionRange(caret, caret); } catch (err) {}
+        }
+        function deleteBeforeInputCaret(input) {
+            if (!input) return false;
+            const span = inputCaretSpan(input);
+            let from, to;
+            if (span.s !== span.e) { from = span.s; to = span.e; }        // 有选区：删除选区
+            else if (span.s > 0) { from = span.s - 1; to = span.s; }       // 无选区：删除光标前一个字符
+            else return false;                                             // 光标已在开头
+            input.value = input.value.slice(0, from) + input.value.slice(to);
+            input.focus();
+            try { input.setSelectionRange(from, from); } catch (err) {}
+            return true;
+        }
         function appendFormulaInput(val) {
             const input = document.getElementById('formula-input');
             if (!input) return;
-            input.value += val;
-            input.focus();
+            insertAtInputCaret(input, val);
             syncInputClearButtons();
         }
         // 小键盘定位（2026-10-17 重写）：优先输入框正下方；视口放不下时翻到输入框上方，
@@ -15754,7 +15792,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
         const _kpBack = document.getElementById('formula-keypad-backspace');
         if (_kpBack) _kpBack.addEventListener('click', () => {
             const input = document.getElementById('formula-input');
-            if (input && input.value) { input.value = input.value.slice(0, -1); syncInputClearButtons(); input.focus(); }
+            if (!input) return;
+            deleteBeforeInputCaret(input);
+            syncInputClearButtons();
         });
         const _kpClear = document.getElementById('formula-keypad-clear');
         if (_kpClear) _kpClear.addEventListener('click', () => {
@@ -15852,10 +15892,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
         function appendSmilesKeypad(val) {
             const input = smilesKeypadOwnerInput(smilesKeypadOwner);
             if (!input) return;
-            input.value += val;
+            insertAtInputCaret(input, val);   // 光标感知插入（与分子式小键盘同款，2026-12-07）
             input.classList.remove('isof-invalid');
             isofCustomHint(smilesKeypadOwner, '');
-            input.focus();
         }
         function initSmilesKeypad() {
             const groups = [
@@ -15884,7 +15923,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             const back = document.getElementById('smiles-keypad-backspace');
             if (back) back.addEventListener('click', () => {
                 const input = smilesKeypadOwnerInput(smilesKeypadOwner);
-                if (input && input.value) { input.value = input.value.slice(0, -1); input.focus(); }
+                if (input) deleteBeforeInputCaret(input);
             });
             const clear = document.getElementById('smiles-keypad-clear');
             if (clear) clear.addEventListener('click', () => {
