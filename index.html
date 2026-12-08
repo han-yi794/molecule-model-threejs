@@ -1794,9 +1794,11 @@
         #skeletal-lightbox-pick input { accent-color: #8a5a00; margin: 0; cursor: pointer; }
         #skeletal-lightbox-picked { color: #6b7280; font-size: var(--fs-xs); }
         #skeletal-lightbox-keys {
-            margin-top: 4px;
+            margin-top: 5px;
+            max-width: 100%;
             color: #9aa1ab;
             font-size: var(--fs-xs);
+            line-height: 1.6;
             letter-spacing: .01em;
             user-select: none;
             text-align: center;
@@ -2416,12 +2418,12 @@
             <span id="skeletal-lightbox-loading" style="display:none;">大图加载中…</span>
             <div id="skeletal-lightbox-caption"></div>
             <div id="skeletal-lightbox-index"></div>
-            <label id="skeletal-lightbox-pick" title="勾选后随「生成选中」一起生成（Enter 选中/取消）">
+            <label id="skeletal-lightbox-pick" title="勾选后随「生成选中」一起生成（Enter/空格 选中/取消）">
                 <input type="checkbox" id="skeletal-lightbox-pick-cb" />
                 <span>生成此分子</span>
                 <span id="skeletal-lightbox-picked"></span>
             </label>
-            <div id="skeletal-lightbox-keys">← → 切换 · Enter 选中/取消 · Esc 关闭</div>
+            <div id="skeletal-lightbox-keys">← → 切换 · Home/End 首尾 · PgUp/PgDn 跳 10 · Enter/空格 选中 · Ctrl+A 全选 · Ctrl+Enter 生成 · Esc 关闭</div>
         </div>
     </div>
 
@@ -15446,6 +15448,55 @@ if (smilesInput) smilesInput.value = smilesToUse;
             _slbIndex = (_slbIndex + dir + _slbList.length) % _slbList.length;   // 循环切换
             slbRenderCurrent();
         }
+        // ---- 快捷键扩展（2026-12-08）：首尾 / 跳页 / 全选可见项 / 直接生成 ----
+        const SLB_PAGE_STEP = 10;
+        const SLB_KEYS_TEXT = '← → 切换 · Home/End 首尾 · PgUp/PgDn 跳 10 · Enter/空格 选中 · Ctrl+A 全选 · Ctrl+Enter 生成 · Esc 关闭';
+        let _slbKeysFlashTimer = null;
+        function slbResetKeysHint() {
+            if (_slbKeysFlashTimer) { clearTimeout(_slbKeysFlashTimer); _slbKeysFlashTimer = null; }
+            const el = document.getElementById('skeletal-lightbox-keys');
+            if (!el) return;
+            el.textContent = SLB_KEYS_TEXT;
+            el.style.color = '';
+        }
+        // 临时把提示行换成操作反馈（全选数量 / 未勾选提醒等），1.8s 后恢复快捷键说明
+        function slbFlashKeys(text) {
+            const el = document.getElementById('skeletal-lightbox-keys');
+            if (!el) return;
+            el.textContent = text;
+            el.style.color = '#b45309';
+            if (_slbKeysFlashTimer) clearTimeout(_slbKeysFlashTimer);
+            _slbKeysFlashTimer = setTimeout(() => { _slbKeysFlashTimer = null; slbResetKeysHint(); }, 1800);
+        }
+        // 跳到指定下标（夹取到有效范围；不循环——Home/End/PgUp/PgDn 到边界即停）
+        function slbJumpTo(index) {
+            if (_slbList.length < 2) return false;
+            const i = Math.max(0, Math.min(_slbList.length - 1, index | 0));
+            if (i === _slbIndex) return false;
+            _slbIndex = i;
+            slbRenderCurrent();
+            return true;
+        }
+        function slbJumpBy(delta) { return slbJumpTo(_slbIndex + delta); }
+        // Ctrl+A：全选/取消全选「当前筛选可见」候选（与面板「全选」同语义）
+        function slbToggleSelectAllVisible() {
+            const cbs = _slbList.map(slbRowCheckbox).filter(Boolean);
+            if (!cbs.length) { slbFlashKeys('当前候选不可批量勾选'); return false; }
+            const allChecked = cbs.every(cb => cb.checked);
+            cbs.forEach(cb => {
+                cb.checked = !allChecked;
+                const row = cb.closest('.isomer-row');
+                if (row) row.classList.toggle('checked', cb.checked);
+            });
+            const allEl = document.getElementById('isomer-select-all');
+            if (allEl) allEl.checked = !allChecked;
+            updateIsomerCount();
+            slbRefreshPick();
+            slbFlashKeys(allChecked
+                ? ('已取消全选（当前筛选 ' + cbs.length + ' 个）')
+                : ('已全选当前筛选 ' + cbs.length + ' 个候选'));
+            return true;
+        }
         function openSkeletalLightbox(it) {
             const lb = document.getElementById('skeletal-lightbox');
             if (!lb || !it) return;
@@ -15455,6 +15506,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             _slbList = entries;
             _slbIndex = idx;
             lb.style.display = 'flex';   // 先显示：画布需要布局尺寸（offsetWidth）才能正确自适应缩放
+            slbResetKeysHint();          // 上次操作反馈不残留
             // 开合动画（2026-10-25）：遮罩淡入 + 卡片轻微放大
             ddFadeShow(lb, [{ opacity: 0 }, { opacity: 1 }]);
             const lbCard = document.getElementById('skeletal-lightbox-card');
@@ -15498,6 +15550,15 @@ if (smilesInput) smilesInput.value = smilesToUse;
             },
             next: () => slbNavigate(1),
             prev: () => slbNavigate(-1),
+            first: () => slbJumpTo(0),
+            last: () => slbJumpTo(Math.max(0, _slbList.length - 1)),
+            jump: (n) => slbJumpTo(n),
+            jumpBy: (d) => slbJumpBy(d),
+            selectAllVisible: () => slbToggleSelectAllVisible(),
+            keysText: () => {
+                const el = document.getElementById('skeletal-lightbox-keys');
+                return el ? el.textContent : '';
+            },
         };
         (function initSkeletalLightbox() {
             const lb = document.getElementById('skeletal-lightbox');
@@ -15523,11 +15584,31 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 const isPickCb = t && t.id === 'skeletal-lightbox-pick-cb';
                 if (t && !isPickCb && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
                     t.tagName === 'SELECT' || t.isContentEditable)) return;
+                // 勾选框聚焦时空格由浏览器原生切换（change → slbSetPick），这里放行避免二次翻转
+                if (isPickCb && e.key === ' ') return;
                 if (e.key === 'Escape') { e.preventDefault(); hideSkeletalLightbox(); }
                 else if (e.key === 'ArrowLeft') { e.preventDefault(); slbNavigate(-1); }
                 else if (e.key === 'ArrowRight') { e.preventDefault(); slbNavigate(1); }
-                else if (e.key === 'Enter') {
-                    // Enter：勾选/取消当前项「生成此分子」（行 checkbox + 计数 + 视图同步）
+                else if (e.key === 'Home') { e.preventDefault(); slbJumpTo(0); }
+                else if (e.key === 'End') { e.preventDefault(); slbJumpTo(_slbList.length - 1); }
+                else if (e.key === 'PageUp') { e.preventDefault(); slbJumpBy(-SLB_PAGE_STEP); }
+                else if (e.key === 'PageDown') { e.preventDefault(); slbJumpBy(SLB_PAGE_STEP); }
+                else if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+                    // Ctrl+A：全选/取消全选当前筛选可见候选（文本输入已在上方放行）
+                    e.preventDefault();
+                    slbToggleSelectAllVisible();
+                }
+                else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    // Ctrl+Enter：直接生成「已勾选」的候选（未勾选时在提示行给出可见反馈）
+                    e.preventDefault();
+                    const list = document.getElementById('isomer-list');
+                    const n = list ? list.querySelectorAll('input[type="checkbox"]:checked').length : 0;
+                    if (!n) { slbFlashKeys('请先用 Enter 勾选要生成的分子'); return; }
+                    slbFlashKeys('正在生成已选 ' + n + ' 个分子…');
+                    generateSelectedIsomers();
+                }
+                else if (e.key === 'Enter' || e.key === ' ') {
+                    // Enter / 空格：勾选/取消当前项「生成此分子」（行 checkbox + 计数 + 视图同步）
                     e.preventDefault();
                     slbTogglePick();
                 }
