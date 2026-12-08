@@ -1793,6 +1793,18 @@
         }
         #skeletal-lightbox-pick input { accent-color: #8a5a00; margin: 0; cursor: pointer; }
         #skeletal-lightbox-picked { color: #6b7280; font-size: var(--fs-xs); }
+        #skeletal-lightbox-keys {
+            margin-top: 4px;
+            color: #9aa1ab;
+            font-size: var(--fs-xs);
+            letter-spacing: .01em;
+            user-select: none;
+            text-align: center;
+        }
+        /* 触屏设备没有物理键盘：隐藏快捷键提示 */
+        @media (hover: none) and (pointer: coarse) {
+            #skeletal-lightbox-keys { display: none; }
+        }
 
         /* ================================================================
            12. 手机底部栏（≤699 显示）
@@ -2399,16 +2411,17 @@
         <div id="skeletal-lightbox-card">
             <span id="skeletal-lightbox-prev" data-icon="chevron-left" data-size="18" title="上一个（←）"></span>
             <span id="skeletal-lightbox-next" data-icon="chevron-right" data-size="18" title="下一个（→）"></span>
-            <span id="skeletal-lightbox-close" data-icon="x" data-size="16" title="关闭"></span>
+            <span id="skeletal-lightbox-close" data-icon="x" data-size="16" title="关闭（Esc）"></span>
             <canvas id="skeletal-lightbox-canvas" width="1032" height="774" role="img" aria-label="键线式大图"></canvas>
             <span id="skeletal-lightbox-loading" style="display:none;">大图加载中…</span>
             <div id="skeletal-lightbox-caption"></div>
             <div id="skeletal-lightbox-index"></div>
-            <label id="skeletal-lightbox-pick" title="勾选后随「生成选中」一起生成">
+            <label id="skeletal-lightbox-pick" title="勾选后随「生成选中」一起生成（Enter 选中/取消）">
                 <input type="checkbox" id="skeletal-lightbox-pick-cb" />
                 <span>生成此分子</span>
                 <span id="skeletal-lightbox-picked"></span>
             </label>
+            <div id="skeletal-lightbox-keys">← → 切换 · Enter 选中/取消 · Esc 关闭</div>
         </div>
     </div>
 
@@ -15369,6 +15382,23 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 cnt.textContent = '（已选 ' + n + ' 个）';
             }
         }
+        // 勾选「生成此分子」的唯一写入口（2026-12-08）：复选框 change 与 Enter 快捷键共用。
+        // 写回对应列表行 → 同步计数 → 刷新大图勾选态；外来对象（row=null）返回 false。
+        function slbSetPick(checked) {
+            const rowCb = slbRowCheckbox(_slbList[_slbIndex]);
+            if (!rowCb) return false;
+            rowCb.checked = !!checked;
+            const row = rowCb.closest('.isomer-row');
+            if (row) row.classList.toggle('checked', rowCb.checked);
+            updateIsomerCount();
+            slbRefreshPick();
+            return rowCb.checked;
+        }
+        function slbTogglePick() {
+            const rowCb = slbRowCheckbox(_slbList[_slbIndex]);
+            if (!rowCb) return false;
+            return slbSetPick(!rowCb.checked);
+        }
         function slbRenderCurrent() {
             const cv = document.getElementById('skeletal-lightbox-canvas');
             const cap = document.getElementById('skeletal-lightbox-caption');
@@ -15481,21 +15511,26 @@ if (smilesInput) smilesInput.value = smilesToUse;
             // 勾选「生成此分子」：只走 change（勿加 click 翻转，防 label 双重翻转）
             const pickCb = document.getElementById('skeletal-lightbox-pick-cb');
             if (pickCb) pickCb.addEventListener('change', () => {
-                const rowCb = slbRowCheckbox(_slbList[_slbIndex]);
-                if (rowCb) {
-                    rowCb.checked = pickCb.checked;
-                    const row = rowCb.closest('.isomer-row');
-                    if (row) row.classList.toggle('checked', pickCb.checked);
-                    updateIsomerCount();
-                }
-                slbRefreshPick();
+                // 与 Enter 快捷键共用唯一写入口；外来对象（无对应行）仍刷新勾选态
+                if (!slbSetPick(pickCb.checked)) slbRefreshPick();
             });
             lb.addEventListener('click', (e) => { if (e.target === lb) hideSkeletalLightbox(); });   // 点暗背景关闭
             window.addEventListener('keydown', (e) => {
                 if (!isSkeletalLightboxOpen()) return;
+                // 文本输入环境不拦截：避免吞掉 SMILES/分子式输入框里的 ←/→ 光标与 Enter
+                // （勾选框本身例外：焦点在它上面时 Enter 仍要能切换勾选）
+                const t = e.target;
+                const isPickCb = t && t.id === 'skeletal-lightbox-pick-cb';
+                if (t && !isPickCb && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
+                    t.tagName === 'SELECT' || t.isContentEditable)) return;
                 if (e.key === 'Escape') { e.preventDefault(); hideSkeletalLightbox(); }
                 else if (e.key === 'ArrowLeft') { e.preventDefault(); slbNavigate(-1); }
                 else if (e.key === 'ArrowRight') { e.preventDefault(); slbNavigate(1); }
+                else if (e.key === 'Enter') {
+                    // Enter：勾选/取消当前项「生成此分子」（行 checkbox + 计数 + 视图同步）
+                    e.preventDefault();
+                    slbTogglePick();
+                }
             });
         })();
         function hideIsomerPanel() {

@@ -159,10 +159,12 @@ const { chromium } = require('playwright');
                 cap: cap ? cap.textContent : '',
                 pickShown: pick ? getComputedStyle(pick).display !== 'none' : false,
                 pickChecked: cb ? cb.checked : null,
+                keysShown: (function () { const k = document.getElementById('skeletal-lightbox-keys'); return k ? getComputedStyle(k).display !== 'none' : false; })(),
+                keysText: (function () { const k = document.getElementById('skeletal-lightbox-keys'); return k ? k.textContent : ''; })(),
                 smiles: window.__skeletalLightbox.state().smiles,
             };
         });
-        ok('G1 放大界面位置指示 1/2 + 勾选框初始未选', g1.idx === '1 / 2' && g1.idxShown && g1.cap.includes('ethanol') && g1.pickShown && g1.pickChecked === false, { idx: g1.idx, cap: g1.cap.slice(0, 40), pickShown: g1.pickShown, pickChecked: g1.pickChecked });
+        ok('G1 放大界面位置指示 1/2 + 勾选框初始未选 + 快捷键提示', g1.idx === '1 / 2' && g1.idxShown && g1.cap.includes('ethanol') && g1.pickShown && g1.pickChecked === false && g1.keysShown && /Enter/.test(g1.keysText) && /←/.test(g1.keysText), { idx: g1.idx, cap: g1.cap.slice(0, 40), pickShown: g1.pickShown, pickChecked: g1.pickChecked, keysShown: g1.keysShown, keysText: g1.keysText });
         await page.screenshot({ path: 'verify_isomer_lightbox_nav.png' });
         // 点 › 切换到第 2 项
         const nextBox = await page.locator('#skeletal-lightbox-next').boundingBox();
@@ -246,6 +248,51 @@ const { chromium } = require('playwright');
             }));
         }
         ok('G7 放大界面取消勾选 → 行/计数归零', !!g7 && g7.cb === false && g7.n === 0 && /已选 0 个/.test(g7.cnt), g7);
+        // Enter 快捷键勾选/取消（当前 2/2 未选；G7 的鼠标点击可能让勾选框持有焦点）
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(160);
+        const g8a = await page.evaluate(() => {
+            const rows = Array.from(document.querySelectorAll('#isomer-list label'));
+            return {
+                idx: document.getElementById('skeletal-lightbox-index').textContent,
+                cb: document.getElementById('skeletal-lightbox-pick-cb').checked,
+                rows: rows.map(r => r.querySelector('input').checked),
+                cnt: document.getElementById('isomer-count').textContent,
+                lbCnt: document.getElementById('skeletal-lightbox-picked').textContent,
+            };
+        });
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(160);
+        const g8b = await page.evaluate(() => ({
+            cb: document.getElementById('skeletal-lightbox-pick-cb').checked,
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+            cnt: document.getElementById('isomer-count').textContent,
+        }));
+        ok('G8 Enter 勾选/取消「生成此分子」（行勾选 + 计数同步）',
+            g8a.idx === '2 / 2' && g8a.cb === true && g8a.rows[1] === true && g8a.rows[0] === false &&
+            /已选 1 个/.test(g8a.cnt) && /已选 1 个/.test(g8a.lbCnt) &&
+            g8b.cb === false && g8b.n === 0 && /已选 0 个/.test(g8b.cnt),
+            { on: g8a, off: g8b });
+        // 输入框内 ←/→/Enter 不得被查看器快捷键吞掉（SMILES 小键盘输入等场景）
+        const g9 = await page.evaluate(() => {
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.id = '__slb_probe_input';
+            inp.style.cssText = 'position:fixed;left:-999px;top:0;';
+            document.body.appendChild(inp);
+            inp.focus();
+            const idxBefore = document.getElementById('skeletal-lightbox-index').textContent;
+            const cbBefore = document.getElementById('skeletal-lightbox-pick-cb').checked;
+            ['ArrowLeft', 'ArrowRight', 'Enter'].forEach(key => {
+                inp.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true }));
+            });
+            const idxAfter = document.getElementById('skeletal-lightbox-index').textContent;
+            const cbAfter = document.getElementById('skeletal-lightbox-pick-cb').checked;
+            const open = window.__skeletalLightbox.state().open;
+            inp.remove();
+            return { idxBefore, idxAfter, cbBefore, cbAfter, open };
+        });
+        ok('G9 输入框内 ←/→/Enter 不触发查看器快捷键', g9.open === true && g9.idxBefore === g9.idxAfter && g9.cbBefore === g9.cbAfter, g9);
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => document.getElementById('skeletal-lightbox').style.display === 'none', null, { timeout: 6000 }).catch(() => {});
     }
