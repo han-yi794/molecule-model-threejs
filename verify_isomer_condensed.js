@@ -164,7 +164,7 @@ const { chromium } = require('playwright');
                 smiles: window.__skeletalLightbox.state().smiles,
             };
         });
-        ok('G1 放大界面位置指示 1/2 + 勾选框初始未选 + 快捷键提示', g1.idx === '1 / 2' && g1.idxShown && g1.cap.includes('ethanol') && g1.pickShown && g1.pickChecked === false && g1.keysShown && /Enter/.test(g1.keysText) && /←/.test(g1.keysText), { idx: g1.idx, cap: g1.cap.slice(0, 40), pickShown: g1.pickShown, pickChecked: g1.pickChecked, keysShown: g1.keysShown, keysText: g1.keysText });
+        ok('G1 放大界面位置指示 1/2 + 勾选框初始未选 + 快捷键提示', g1.idx === '1 / 2' && g1.idxShown && g1.cap.includes('ethanol') && g1.pickShown && g1.pickChecked === false && g1.keysShown && /Enter/.test(g1.keysText) && /←/.test(g1.keysText) && /Home\/End/.test(g1.keysText) && /PgUp\/PgDn/.test(g1.keysText) && /Ctrl\+A/.test(g1.keysText) && /Ctrl\+Enter/.test(g1.keysText) && /空格/.test(g1.keysText), { idx: g1.idx, cap: g1.cap.slice(0, 40), pickShown: g1.pickShown, pickChecked: g1.pickChecked, keysShown: g1.keysShown, keysText: g1.keysText });
         await page.screenshot({ path: 'verify_isomer_lightbox_nav.png' });
         // 点 › 切换到第 2 项
         const nextBox = await page.locator('#skeletal-lightbox-next').boundingBox();
@@ -273,7 +273,8 @@ const { chromium } = require('playwright');
             /已选 1 个/.test(g8a.cnt) && /已选 1 个/.test(g8a.lbCnt) &&
             g8b.cb === false && g8b.n === 0 && /已选 0 个/.test(g8b.cnt),
             { on: g8a, off: g8b });
-        // 输入框内 ←/→/Enter 不得被查看器快捷键吞掉（SMILES 小键盘输入等场景）
+        // 输入框内 ←/→/Enter/Home/End/PgUp/PgDn/空格/Ctrl+A/Ctrl+Enter 不得被查看器快捷键吞掉
+        // （SMILES 小键盘输入、筛选输入等场景）
         const g9 = await page.evaluate(() => {
             const inp = document.createElement('input');
             inp.type = 'text';
@@ -283,18 +284,129 @@ const { chromium } = require('playwright');
             inp.focus();
             const idxBefore = document.getElementById('skeletal-lightbox-index').textContent;
             const cbBefore = document.getElementById('skeletal-lightbox-pick-cb').checked;
-            ['ArrowLeft', 'ArrowRight', 'Enter'].forEach(key => {
+            const keysBefore = document.getElementById('skeletal-lightbox-keys').textContent;
+            const nBefore = document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length;
+            ['ArrowLeft', 'ArrowRight', 'Enter', 'Home', 'End', 'PageUp', 'PageDown', ' '].forEach(key => {
                 inp.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true }));
             });
+            inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
+            inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
             const idxAfter = document.getElementById('skeletal-lightbox-index').textContent;
             const cbAfter = document.getElementById('skeletal-lightbox-pick-cb').checked;
+            const keysAfter = document.getElementById('skeletal-lightbox-keys').textContent;
+            const nAfter = document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length;
             const open = window.__skeletalLightbox.state().open;
             inp.remove();
-            return { idxBefore, idxAfter, cbBefore, cbAfter, open };
+            return { idxBefore, idxAfter, cbBefore, cbAfter, keysBefore, keysAfter, nBefore, nAfter, open };
         });
-        ok('G9 输入框内 ←/→/Enter 不触发查看器快捷键', g9.open === true && g9.idxBefore === g9.idxAfter && g9.cbBefore === g9.cbAfter, g9);
+        ok('G9 输入框内方向键/回车/空格/Ctrl+A/Ctrl+Enter 均不触发查看器快捷键', g9.open === true && g9.idxBefore === g9.idxAfter && g9.cbBefore === g9.cbAfter && g9.nBefore === g9.nAfter && g9.keysBefore === g9.keysAfter, g9);
+        // Home/End：首项/末项（2 项面板，当前 2/2）
+        await page.keyboard.press('Home');
+        await page.waitForTimeout(150);
+        const g10a = await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent);
+        await page.keyboard.press('End');
+        await page.waitForTimeout(150);
+        const g10b = await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent);
+        ok('G10 Home/End 跳到首项/末项（2/2 → 1/2 → 2/2）', g10a === '1 / 2' && g10b === '2 / 2', { g10a, g10b });
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => document.getElementById('skeletal-lightbox').style.display === 'none', null, { timeout: 6000 }).catch(() => {});
+
+        // ---- 2d) 快捷键扩展：25 项合成列表（Home/End、PgUp/PgDn、Ctrl+A、空格、Ctrl+Enter）----
+        await page.evaluate(() => window.__hideIsomerPanel());
+        await page.waitForFunction(() => window.__ddAnim.idle(), null, { timeout: 5000 }).catch(() => {});
+        await page.evaluate(() => {
+            const items = [];
+            for (let i = 0; i < 25; i++) {
+                items.push({ name: '测试候选 ' + (i + 1), formula: 'C2H6O', smiles: 'CCO', cond: 'CH3CH2OH' });
+            }
+            window.__showIsomerPanel('C2H6O', items);
+            window.__openSkeletalLightbox(items[0]);
+        });
+        await page.waitForFunction(() => {
+            const lb = document.getElementById('skeletal-lightbox');
+            const idx = document.getElementById('skeletal-lightbox-index');
+            return lb && lb.style.display === 'flex' && idx && idx.textContent === '1 / 25';
+        }, null, { timeout: 15000 }).catch(() => {});
+        const g10c = await page.evaluate(() => window.__skeletalLightbox.state());
+        ok('G10b 25 项合成列表打开（1/25）', g10c.open === true && g10c.total === 25 && g10c.indexText === '1 / 25', { total: g10c.total, indexText: g10c.indexText });
+
+        // PageDown/PageUp：每次 ±10，越界夹取（1 → 11 → 21 → 25(夹取) → 15）
+        const jumps = [];
+        await page.keyboard.press('PageDown');
+        await page.waitForTimeout(120);
+        jumps.push(await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent));
+        await page.keyboard.press('PageDown');
+        await page.waitForTimeout(120);
+        jumps.push(await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent));
+        await page.keyboard.press('PageDown');
+        await page.waitForTimeout(120);
+        jumps.push(await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent));
+        await page.keyboard.press('PageUp');
+        await page.waitForTimeout(120);
+        jumps.push(await page.evaluate(() => document.getElementById('skeletal-lightbox-index').textContent));
+        ok('G11 PgDn/PgUp 每次跳 10 并在边界夹取（11/25 → 21/25 → 25/25 → 15/25）',
+            jumps[0] === '11 / 25' && jumps[1] === '21 / 25' && jumps[2] === '25 / 25' && jumps[3] === '15 / 25', { jumps });
+
+        // Ctrl+A：全选当前筛选可见项 → 再次按下取消全选（计数与面板「全选」同步）
+        await page.keyboard.press('Control+a');
+        await page.waitForTimeout(150);
+        const g12a = await page.evaluate(() => ({
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+            cnt: document.getElementById('isomer-count').textContent,
+            all: document.getElementById('isomer-select-all').checked,
+            keys: document.getElementById('skeletal-lightbox-keys').textContent,
+            lbCnt: document.getElementById('skeletal-lightbox-picked').textContent,
+            pick: document.getElementById('skeletal-lightbox-pick-cb').checked,
+        }));
+        await page.keyboard.press('Control+a');
+        await page.waitForTimeout(150);
+        const g12b = await page.evaluate(() => ({
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+            cnt: document.getElementById('isomer-count').textContent,
+            all: document.getElementById('isomer-select-all').checked,
+            keys: document.getElementById('skeletal-lightbox-keys').textContent,
+        }));
+        ok('G12 Ctrl+A 全选/取消全选当前筛选（25 → 0，计数与「全选」同步）',
+            g12a.n === 25 && /已选 25 个/.test(g12a.cnt) && /已选 25 个/.test(g12a.lbCnt) && g12a.all === true && /已全选/.test(g12a.keys) &&
+            g12b.n === 0 && /已选 0 个/.test(g12b.cnt) && g12b.all === false && /已取消全选/.test(g12b.keys),
+            { on: g12a, off: g12b });
+
+        // 空格：焦点在勾选框上时只由浏览器原生切换一次（不双重翻转）
+        await page.keyboard.press('Home');
+        await page.waitForTimeout(120);
+        await page.focus('#skeletal-lightbox-pick-cb');
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(150);
+        const g13a = await page.evaluate(() => ({
+            cb: document.getElementById('skeletal-lightbox-pick-cb').checked,
+            row0: document.querySelectorAll('#isomer-list input[type="checkbox"]')[0].checked,
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+            idx: document.getElementById('skeletal-lightbox-index').textContent,
+        }));
+        await page.keyboard.press('Space');
+        await page.waitForTimeout(150);
+        const g13b = await page.evaluate(() => ({
+            cb: document.getElementById('skeletal-lightbox-pick-cb').checked,
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+        }));
+        ok('G13 勾选框聚焦时空格恰好切换一次（无双重翻转）', g13a.idx === '1 / 25' && g13a.cb === true && g13a.row0 === true && g13a.n === 1 && g13b.cb === false && g13b.n === 0, { on: g13a, off: g13b });
+
+        // Ctrl+Enter：未勾选时给出可见提示且不关闭查看器（已勾选时才触发生成）
+        await page.keyboard.press('Control+Enter');
+        await page.waitForTimeout(200);
+        const g14 = await page.evaluate(() => ({
+            open: window.__skeletalLightbox.state().open,
+            idx: document.getElementById('skeletal-lightbox-index').textContent,
+            keys: document.getElementById('skeletal-lightbox-keys').textContent,
+            n: document.querySelectorAll('#isomer-list input[type="checkbox"]:checked').length,
+        }));
+        ok('G14 Ctrl+Enter 未勾选时提示先勾选（查看器保持打开、不触发生成）',
+            g14.open === true && g14.idx === '1 / 25' && g14.n === 0 && /请先用 Enter 勾选/.test(g14.keys), g14);
+
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => document.getElementById('skeletal-lightbox').style.display === 'none', null, { timeout: 6000 }).catch(() => {});
+        await page.evaluate(() => window.__hideIsomerPanel());
+        await page.waitForFunction(() => window.__ddAnim.idle(), null, { timeout: 5000 }).catch(() => {});
     }
 
     // 3) 页面 33 例几何自测回归（注意：waitForFunction 的 options 必须放第 3 个参数，
