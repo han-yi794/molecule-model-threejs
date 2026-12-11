@@ -1620,6 +1620,17 @@
             white-space: nowrap;
             min-width: 0;
         }
+        /* 立体异构徽标（2026-12-11）：isoSmiles 含 @/@@ 或顺反 / \ 时标注，
+           让「同结构简式」的候选（如顺/反-2-丁烯）在列表里一眼区分。 */
+        .isomer-row .iso-stereo {
+            flex: 0 0 auto;
+            padding: 0 6px;
+            border: 1px solid rgba(240, 180, 90, 0.45);
+            border-radius: var(--r-chip);
+            color: var(--accent);
+            font-size: var(--fs-xs);
+            line-height: 16px;
+        }
         .isomer-row .isof-tags {
             margin-top: 2px;
             font-size: var(--fs-xs);
@@ -13010,6 +13021,9 @@ function moleculeFormulaCounts(g, hCounts) {
 // ---- 入口：SMILES → 结构简式（失败返回 null）----
 function smilesToCondensed(smiles) {
     try {
+        // 兼容 IsomericSMILES：结构简式不表达立体，剥掉 @ / \ 后再转换
+        if (typeof smiles !== 'string') return null;
+        smiles = stripStereoMarkers(smiles);
         const g = parseCondenseSmiles(smiles);
         if (!g) return null;
         const out = condenseGraph(g);
@@ -13150,6 +13164,9 @@ function smilesToCondensed(smiles) {
 
         function isofAnalyzeStructure(smiles) {
             try {
+                // 立体标记（@/@@、顺反 / \）对官能团/¹H NMR 分析没有意义，本地 parser 也不支持；
+                // 统一剥除后再解析（这样直接传 IsomericSMILES 也不会误判为分析失败）。
+                smiles = stripStereoMarkers(smiles == null ? '' : smiles);
                 const p = parseSmiles(smiles);
                 if (!p || p.error || !p.atoms || !p.atoms.length) return null;
                 const atoms = p.atoms, bonds = p.bonds, n = atoms.length;
@@ -14228,15 +14245,31 @@ function smilesToCondensed(smiles) {
             return PUBCHEM_REST + '/compound/fastformula/' + encodeURIComponent(formula) + '/cids/JSON';
         }
         function isofPropsUrl(cids) {
-            return PUBCHEM_REST + '/compound/cid/' + cids.join(',') + '/property/MolecularFormula,ConnectivitySMILES,IUPACName/JSON';
+            // SMILES = PubChem 的 IsomericSMILES（含 @/@@ 与顺反 / \）；ConnectivitySMILES 是剥立体的拓扑式。
+            // 两者都要：isoSmiles 用于展示/去重/3D 生成，smiles（拓扑）用于本地分析器与结构简式。
+            return PUBCHEM_REST + '/compound/cid/' + cids.join(',') + '/property/MolecularFormula,ConnectivitySMILES,SMILES,IUPACName/JSON';
         }
         // 统一过滤规则：排除含显式 H/同位素（'['）、多片段（'.'）、氘代名称；生成展示用结构简式
+        // 立体异构（2026-12-11）：PubChem 的 `SMILES` 属性即 IsomericSMILES。旧实现只取
+        // ConnectivitySMILES 并据此去重，顺/反-2-丁烯与手性异构会被并成一条；现在保留
+        // isoSmiles（展示、去重、3D 生成），smiles 仍是拓扑式（本地 parser 不支持立体标记）。
         function isofNormalizeProperty(x, formula) {
             const smi = (x && x.ConnectivitySMILES) || '';
             if (!smi || smi.includes('[') || smi.includes('.')) return null;
+            const iso = (x && (x.SMILES || x.IsomericSMILES)) || smi;
+            // 同位素标记（[2H] / [13C] 等）不属于立体异构，且会让结构简式/分析崩溃 → 排除。
+            // 注意不能把 `[C@@H]`、`[nH]` 这类方括号当同位素过滤掉。
+            if (/\[\d+[A-Za-z]/.test(iso)) return null;
             const name = x.IUPACName || '';
             if (/deuterio|tritio|isotop/i.test(name)) return null;
-            return { cid: x.CID, name: name || smi, smiles: smi, formula: x.MolecularFormula || formula, cond: smilesToCondensed(smi) };
+            return {
+                cid: x.CID,
+                name: name || smi,
+                smiles: smi,
+                isoSmiles: iso,
+                formula: x.MolecularFormula || formula,
+                cond: smilesToCondensed(smi)
+            };
         }
         // 轻量探测候选规模（只取阈值+1 条）：capped=true 表示超过阈值，需要先筛选
         async function probeFormulaCandidates(formula) {
@@ -14281,8 +14314,11 @@ function smilesToCondensed(smiles) {
                 const items = [];
                 for (const x of props) {
                     const it = isofNormalizeProperty(x, formula);
-                    if (!it || seen.has(it.smiles)) continue;
-                    seen.add(it.smiles);
+                    if (!it) continue;
+                    // 去重键改用立体 SMILES：顺/反与手性异构体各自保留一条。
+                    const key = it.isoSmiles || it.smiles;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
                     items.push(it);
                 }
                 items.sort((a, b) => a.name.localeCompare(b.name, 'en'));
@@ -14629,12 +14665,15 @@ function smilesToCondensed(smiles) {
                         for (const x of props) {
                             if (_isofPre.matches.length >= target) break;
                             const it = isofNormalizeProperty(x, _isofPre.formula);
-                            if (!it || _isofPre.seen.has(it.smiles)) continue;
+                            if (!it) continue;
+                            // 去重键用立体 SMILES（顺/反与手性异构体不被合并）
+                            const key = it.isoSmiles || it.smiles;
+                            if (_isofPre.seen.has(key)) continue;
                             let an = null;
                             try { an = isofAnalyzeStructure(it.smiles); } catch (e) { an = null; }
                             if (!isofRowMatches(an, eff, _isofPre)) continue;
                             it._an = an;   // 结果面板直接复用，避免二次分析
-                            _isofPre.seen.add(it.smiles);
+                            _isofPre.seen.add(key);
                             _isofPre.matches.push(it);
                         }
                         isofPreUpdateProgress();
@@ -14738,7 +14777,7 @@ function smilesToCondensed(smiles) {
                 limit: _isofPre.limit, filter: isofPreSnapshot(),
                 lastError: _isofPre.lastError
             }),
-            matches: () => _isofPre.matches.map(it => ({ name: it.name, smiles: it.smiles, groups: it._an ? it._an.groups : null, count: it._an ? it._an.count : null }))
+            matches: () => _isofPre.matches.map(it => ({ name: it.name, smiles: it.smiles, isoSmiles: it.isoSmiles || null, groups: it._an ? it._an.groups : null, count: it._an ? it._an.count : null }))
         };
         /* ISOFPRESEARCH_END */
 
@@ -15223,8 +15262,21 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 }
                 const smiSpan = document.createElement('span');
                 smiSpan.className = 'iso-smiles';
-                smiSpan.textContent = it.smiles;
+                // 展示立体异构（2026-12-11）：优先 IsomericSMILES（含 @/@@、/ \），
+                // 让顺/反与手性候选在列表里肉眼可分。
+                const dispSmiles = it.isoSmiles || it.smiles;
+                smiSpan.textContent = dispSmiles;
                 line1.appendChild(smiSpan);
+                // 立体标记徽标：让「同分子式、同结构简式」的两行有明确区别。
+                // 只认真正的立体标记（@ / \），不要拿 isoSmiles !== smiles 判断——
+                // PubChem 偶尔对同一化合物给 Kekulé/芳香式两种写法，那会被误标「立体」。
+                if (/[@\\/]/.test(it.isoSmiles || '')) {
+                    const st = document.createElement('span');
+                    st.className = 'iso-stereo';
+                    st.textContent = '立体';
+                    st.title = '该候选带立体化学标记（@/@@ 或顺反 / \\）';
+                    line1.appendChild(st);
+                }
                 info.appendChild(line1);
                 // 第二行：官能团 + ¹H NMR 标签（筛选依据的可视化，isofUpdateRowTags 填充）
                 const line2 = document.createElement('div');
@@ -15234,14 +15286,15 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     try { it._an = isofAnalyzeStructure(it.smiles); } catch (e) { it._an = null; }
                 }
                 row._an = it._an;
-                info.title = (it.cond ? it.cond + '   |   ' : '') + it.smiles;
+                info.title = (it.cond ? it.cond + '   |   ' : '') + dispSmiles;
                 // 键线式缩略图（本地 SmilesDrawer 渲染：羟基/氨基等按教材习惯合并书写（OH/NH₂ 而非 O—H），完全离线可用）
                 const thumbWrap = document.createElement('span');
                 thumbWrap.className = 'iso-thumb';
                 const thumb = document.createElement('canvas');
                 thumb.width = 144; thumb.height = 108;   // 2x 后备像素（CSS 显示 72×54，更清晰）
-                thumb.dataset.smiles = it.smiles;
-                observeSkeletalThumb(thumb, it.smiles, 144, 108);   // 行进入视口后再绘制（隐藏时画布无布局尺寸，自适应缩放会失控）
+                // 键线式用 IsomericSMILES 渲染：SmilesDrawer 会画楔形键/顺反布局，立体异构可区分
+                thumb.dataset.smiles = dispSmiles;
+                observeSkeletalThumb(thumb, dispSmiles, 144, 108);   // 行进入视口后再绘制（隐藏时画布无布局尺寸，自适应缩放会失控）
                 thumbWrap.dataset.role = 'skeletal-thumb';
                 thumbWrap.title = '点击放大键线式';
                 // 点击放大：preventDefault 阻止 label 原生激活、stopPropagation 阻止行 click 翻转勾选
@@ -15411,8 +15464,13 @@ if (smilesInput) smilesInput.value = smilesToUse;
             const entry = _slbList[_slbIndex];
             if (!cv || !entry) return;
             const it = entry.it;
-            // 本地渲染大图（2x 后备像素，显示尺寸由 CSS 控制）；注意调用前查看器必须已 display:flex（见 openSkeletalLightbox）
-            const okDraw = renderSkeletal(cv, it.smiles, 1032, 774);
+            // 大图同样用 IsomericSMILES（立体异构可区分）；渲染失败回退拓扑式（保证不空白）
+            const dispSmiles = it.isoSmiles || it.smiles;
+            let okDraw = renderSkeletal(cv, dispSmiles, 1032, 774);
+            if (!okDraw && dispSmiles !== it.smiles) {
+                cv.dataset.rendered = '';
+                okDraw = renderSkeletal(cv, it.smiles, 1032, 774);
+            }
             if (load) {
                 load.style.display = okDraw ? 'none' : 'block';
                 if (!okDraw) load.textContent = '结构绘制失败';
@@ -15430,7 +15488,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 }
                 const ss = document.createElement('span');
                 ss.style.cssText = 'color:#8a94a3; margin-left:10px; font-size:12px;';
-                ss.textContent = it.smiles;
+                ss.textContent = dispSmiles;
                 cap.appendChild(ss);
             }
             const total = _slbList.length;
@@ -15544,7 +15602,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     name: entry ? entry.it.name : null,
                     checked: cb ? cb.checked : null,
                     indexText: idxEl ? idxEl.textContent : '',
-                    smiles: entry ? entry.it.smiles : null,
+                    smiles: entry ? (entry.it.isoSmiles || entry.it.smiles) : null,
+                    isoSmiles: entry ? (entry.it.isoSmiles || null) : null,
+                    topology: entry ? entry.it.smiles : null,
                     rendered: !!(cv && cv.dataset.rendered === '1'),
                 };
             },
@@ -15651,12 +15711,21 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 const opts = si > 0 ? { keepExisting: true } : {};
                 try {
                     let r = null;
-                    // 优先 PubChem 3D 快速路径（真实坐标、不跑优化器）；失败回退本地管线
+                    const isoSmiles = it.isoSmiles || it.smiles;
+                    // 立体优先（2026-12-11）：先按 IsomericSMILES POST 取 3D——顺/反与手性
+                    // 异构体的 PubChem 3D 记录不同，只有带立体标记才能生成正确构型。
+                    // 失败依次回退：拓扑 SMILES 的 GET 3D → 本地管线（剥立体标记）。
                     try {
-                        const struct = await fetchPubChem3D('smiles', it.smiles);
+                        const struct = await fetchPubChem3DByIsomericSmiles(isoSmiles);
                         if (struct) { generateFrom3D(struct, opts); r = { ok: true, atomCount: struct.atoms.length }; }
                     } catch (e) { r = null; }
-                    if (!r) r = await window.__generateFromSmiles(it.smiles, opts);
+                    if (!r) {
+                        try {
+                            const struct = await fetchPubChem3D('smiles', it.smiles);
+                            if (struct) { generateFrom3D(struct, opts); r = { ok: true, atomCount: struct.atoms.length }; }
+                        } catch (e) { r = null; }
+                    }
+                    if (!r) r = await window.__generateFromSmiles(stripStereoMarkers(it.smiles), opts);
                     if (r && r.ok) { ok++; console.log(`[异构体 ${si + 1}/${sel.length}] ${it.name} ✓`); }
                     else { fail++; console.log(`[异构体 ${si + 1}/${sel.length}] ${it.name} ✗`); }
                 } catch (e) { fail++; }
