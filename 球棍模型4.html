@@ -1352,6 +1352,8 @@
         }
         .isof-chip:hover { border-color: var(--control); color: var(--text); }
         .isof-chip.isof-gone { display: none !important; }
+        .isof-chip.isof-disabled { opacity: 0.35; cursor: not-allowed; }
+        .isof-chip.isof-disabled:hover { border-color: var(--border); color: var(--muted); }
         .isof-empty { display: none; color: var(--faint); font-size: var(--fs-xs); line-height: 1.5; }
         .isof-empty.show { display: block; }
 
@@ -1628,6 +1630,17 @@
             border: 1px solid rgba(240, 180, 90, 0.45);
             border-radius: var(--r-chip);
             color: var(--accent);
+            font-size: var(--fs-xs);
+            line-height: 16px;
+        }
+        /* 合并显示徽标（2026-12-11）：关闭「考虑立体异构」时，同骨架的立体变体只显示
+           一条代表行，用虚线徽标标注组内变体数，提示该行代表多个立体异构体。 */
+        .isomer-row .iso-stereo-merged {
+            flex: 0 0 auto;
+            padding: 0 6px;
+            border: 1px dashed rgba(240, 180, 90, 0.45);
+            border-radius: var(--r-chip);
+            color: var(--muted);
             font-size: var(--fs-xs);
             line-height: 16px;
         }
@@ -2319,6 +2332,13 @@
                         <div class="isof-chips isof-palette" id="isomer-nmr-types"></div>
                         <div class="isof-empty" id="isomer-type-empty">已全部选中</div>
                     </div>
+                    <div class="isof-rail-group">
+                        <div class="isof-sect">立体条件</div>
+                        <label class="isof-check" title="勾选：立体异构体分开显示，可按顺反 / 手性 / 未指定类型筛选；取消：同骨架的立体变体合并为一条"><input type="checkbox" id="isomer-stereo-consider" checked />考虑立体异构（分开显示）</label>
+                        <div class="isof-sub">立体类型</div>
+                        <div class="isof-chips isof-palette" id="isomer-stereo-types"></div>
+                        <div class="isof-empty" id="isomer-stereo-empty">已全部选中</div>
+                    </div>
                 </div>
                 <div class="isof-rail-foot">
                     <div class="isof-line">
@@ -2391,6 +2411,13 @@
                     <div class="isof-sub">氢类型</div>
                     <div class="isof-chips isof-palette" id="isomer-pre-nmr-types"></div>
                     <div class="isof-empty" id="isomer-pre-type-empty">已全部选中</div>
+                </div>
+                <div class="isof-rail-group">
+                    <div class="isof-sect">立体条件</div>
+                    <label class="isof-check" title="勾选：立体异构体分开显示，可按顺反 / 手性 / 未指定类型筛选；取消：同骨架的立体变体合并为一条"><input type="checkbox" id="isomer-pre-stereo-consider" checked />考虑立体异构（分开显示）</label>
+                    <div class="isof-sub">立体类型</div>
+                    <div class="isof-chips isof-palette" id="isomer-pre-stereo-types"></div>
+                    <div class="isof-empty" id="isomer-pre-stereo-empty">已全部选中</div>
                 </div>
             </div>
             <div class="isof-rail-foot">
@@ -13083,6 +13110,13 @@ function smilesToCondensed(smiles) {
             { key: 'nh',   label: '氨基氢', tip: 'δ≈1–3（宽）' },
             { key: 'sh',   label: '硫醇氢', tip: 'δ≈1–1.5（宽）' },
         ];
+        // 立体类型（2026-12-11）：顺反（SMILES 中的 / \）、手性（@/@@）、未指定（无立体标记）。
+        // 与「考虑立体异构」开关配合：开启时按类型拆分筛选；关闭时同骨架变体合并显示、类型条件失效。
+        const ISOF_STEREO_DEFS = [
+            { key: 'geo',    label: '顺反',   tip: '含 / 或 \\ 的顺反（E/Z）异构' },
+            { key: 'chiral', label: '手性',   tip: '含 @/@@ 的手性中心' },
+            { key: 'unspec', label: '未指定', tip: 'SMILES 中没有立体标记（构型未指定）' },
+        ];
         const ISOF_VALENCE = { C: 4, N: 3, O: 2, S: 2, P: 3, B: 3, F: 1, Cl: 1, Br: 1, I: 1, Si: 4, H: 1 };
         const ISOF_HALOGENS = ['F', 'Cl', 'Br', 'I'];
 
@@ -13164,9 +13198,18 @@ function smilesToCondensed(smiles) {
 
         function isofAnalyzeStructure(smiles) {
             try {
+                // 立体信息必须在剥标记前捕获（2026-12-11）：分析器本身只需要拓扑结构，
+                // 但筛选需要知道原 SMILES 是否带顺反（/ \）或手性（@/@@）标记。
+                // 注意：调用方应传 it.isoSmiles || it.smiles，传拓扑式会永远得到“未指定”。
+                const rawSmiles = smiles == null ? '' : String(smiles);
+                const stereo = {
+                    geo: /[\\/]/.test(rawSmiles),
+                    chiral: /@/.test(rawSmiles),
+                    specified: /[@\\/]/.test(rawSmiles)
+                };
                 // 立体标记（@/@@、顺反 / \）对官能团/¹H NMR 分析没有意义，本地 parser 也不支持；
                 // 统一剥除后再解析（这样直接传 IsomericSMILES 也不会误判为分析失败）。
-                smiles = stripStereoMarkers(smiles == null ? '' : smiles);
+                smiles = stripStereoMarkers(rawSmiles);
                 const p = parseSmiles(smiles);
                 if (!p || p.error || !p.atoms || !p.atoms.length) return null;
                 const atoms = p.atoms, bonds = p.bonds, n = atoms.length;
@@ -13346,6 +13389,9 @@ function smilesToCondensed(smiles) {
                     ratioNoExch: ratioOf(noExchCls),
                     hTypes: hTypes,
                     hTotal: hC.reduce((a, b) => a + b, 0),
+                    // 立体信息（2026-12-11）：供「考虑立体异构 / 顺反 / 手性 / 未指定」筛选。
+                    // specified=false 即 SMILES 无任何立体标记（构型未指定）。
+                    stereo: stereo,
                 };
             } catch (e) { return null; }
         }
@@ -13728,14 +13774,18 @@ function smilesToCondensed(smiles) {
         const _isofState = {
             groups: new Set(), types: new Set(), custom: [],
             groupCounts: Object.create(null), customCounts: Object.create(null),
-            countRaw: '', noExch: false, mode: 'all'
+            countRaw: '', noExch: false, mode: 'all',
+            // 立体条件（2026-12-11）：stereoConsider=false 时同骨架立体变体合并显示、类型条件不生效。
+            stereoConsider: true, stereoTypes: new Set()
         };
         let _isofInited = false;
 
         function isofRowMatches(an, expr, state) {
             const f = state || _isofState;
             const custom = f.custom || [];
-            if (!f.groups.size && !f.types.size && !custom.length && !expr) return true;   // 无筛选条件：全部显示（含分析不可用的行）
+            // 关闭「考虑立体异构」时，立体类型条件整体失效（合并显示语义下不拆分）。
+            const stereoActive = f.stereoConsider !== false && f.stereoTypes && f.stereoTypes.size > 0;
+            if (!f.groups.size && !f.types.size && !custom.length && !expr && !stereoActive) return true;   // 无筛选条件：全部显示（含分析不可用的行）
             if (!an) return false;                                       // 有筛选条件但结构分析不可用：无法匹配
             const conds = [];
             f.groups.forEach(k => {
@@ -13746,6 +13796,14 @@ function smilesToCondensed(smiles) {
                 conds.push(e === undefined ? isofMatchGroupCount(null, n) : isofMatchGroupCount(e, n));
             });
             f.types.forEach(k => conds.push(!!an.hTypes[k]));
+            if (stereoActive) {
+                const st = an.stereo || { geo: false, chiral: false, specified: false };
+                f.stereoTypes.forEach(k => {
+                    if (k === 'geo') conds.push(!!st.geo);
+                    else if (k === 'chiral') conds.push(!!st.chiral);
+                    else if (k === 'unspec') conds.push(!st.specified);
+                });
+            }
             custom.forEach(smi => {
                 const raw = f.customCounts && f.customCounts[smi];
                 const e = raw ? isofParseGroupCount(raw) : null;
@@ -13761,16 +13819,23 @@ function smilesToCondensed(smiles) {
             const cnt = document.getElementById('isomer-nmr-count');
             if (cnt) cnt.classList.toggle('isof-invalid', expr === undefined);
             const eff = (expr === undefined || expr === null) ? null : expr;
-            let shown = 0;
+            // 关闭「考虑立体异构」时，同骨架（拓扑 SMILES）只显示代表行；
+            // 代表行优先取「未指定立体」的条目（见 showIsomerPanel 的分组）。
+            const merged = _isofState.stereoConsider === false;
+            let shown = 0, total = 0;
             rows.forEach(row => {
-                const vis = isofRowMatches(row._an, eff);
+                const inScope = !merged || row._isoIsRep !== false;
+                if (inScope) total++;
+                let vis = isofRowMatches(row._an, eff);
+                if (vis && !inScope) vis = false;
                 // 注意：可见时须显式写回 'flex'——设为 '' 会删除行元素的内联 display:flex（label 退回 inline，行布局崩塌）
                 row.style.display = vis ? 'flex' : 'none';
+                if (row._isoMergedBadge) row._isoMergedBadge.style.display = (merged && inScope) ? '' : 'none';
                 if (vis) shown++;
             });
             const st = document.getElementById('isomer-filter-status');
-            if (st) st.textContent = rows.length ? ('显示 ' + shown + ' / ' + rows.length) : '';
-            return { shown: shown, total: rows.length };
+            if (st) st.textContent = total ? ('显示 ' + shown + ' / ' + total + (merged ? ' 条' : '')) : '';
+            return { shown: shown, total: total };
         }
         function isofUpdateRowTags() {
             const list = document.getElementById('isomer-list');
@@ -13811,6 +13876,8 @@ function smilesToCondensed(smiles) {
             if (nx) nx.checked = _isofState.noExch;
             const md = document.getElementById('isomer-filter-mode');
             if (md) md.value = _isofState.mode;
+            const sc = document.getElementById('isomer-stereo-consider');
+            if (sc) sc.checked = _isofState.stereoConsider !== false;
         }
         function isofResetFilter() {
             _isofState.groups.clear(); _isofState.types.clear();
@@ -13818,6 +13885,7 @@ function smilesToCondensed(smiles) {
             _isofState.groupCounts = Object.create(null);
             _isofState.customCounts = Object.create(null);
             _isofState.countRaw = ''; _isofState.noExch = false; _isofState.mode = 'all';
+            _isofState.stereoConsider = true; _isofState.stereoTypes.clear();
             isofCustomHint('isomer', '');
             isofSyncUI();
             isofUpdateRowTags();
@@ -13905,7 +13973,8 @@ function smilesToCondensed(smiles) {
                 hint:  document.getElementById(pre ? 'isomer-pre-tray-hint' : 'isomer-tray-hint'),
                 toggleLabel: document.getElementById(pre ? null : 'isomer-filter-toggle-label'),
                 groupEmpty: document.getElementById(pre ? 'isomer-pre-group-empty' : 'isomer-group-empty'),
-                typeEmpty: document.getElementById(pre ? 'isomer-pre-type-empty' : 'isomer-type-empty')
+                typeEmpty: document.getElementById(pre ? 'isomer-pre-type-empty' : 'isomer-type-empty'),
+                stereoEmpty: document.getElementById(pre ? 'isomer-pre-stereo-empty' : 'isomer-stereo-empty')
             };
         }
         function isofCountMap(state, field) {
@@ -13917,6 +13986,13 @@ function smilesToCondensed(smiles) {
             ISOF_GROUP_DEFS.forEach(d => { if (state.groups.has(d.key)) out.push({ kind: 'g', key: d.key, label: d.label, qty: true }); });
             (state.custom || []).forEach(s => out.push({ kind: 'c', key: s, label: s, qty: true, long: s.length > 14 }));
             ISOF_H_TYPE_DEFS.forEach(d => { if (state.types.has(d.key)) out.push({ kind: 't', key: d.key, label: d.label, qty: false }); });
+            // 立体类型（2026-12-11）：仅在「考虑立体异构」开启时进入托盘；
+            // 关闭时该条件整体失效（合并显示），托盘不展示、类型 chips 置灰。
+            if (state.stereoConsider !== false && state.stereoTypes) {
+                ISOF_STEREO_DEFS.forEach(d => {
+                    if (state.stereoTypes.has(d.key)) out.push({ kind: 's', key: d.key, label: d.label, qty: false });
+                });
+            }
             return out;
         }
         function isofTrayRemove(owner, kind, key) {
@@ -13926,6 +14002,8 @@ function smilesToCondensed(smiles) {
                 if (st.groupCounts) delete st.groupCounts[key];
             } else if (kind === 't') {
                 st.types.delete(key);
+            } else if (kind === 's') {
+                st.stereoTypes.delete(key);
             } else {
                 const idx = (st.custom || []).indexOf(key);
                 if (idx >= 0) st.custom.splice(idx, 1);
@@ -13941,7 +14019,7 @@ function smilesToCondensed(smiles) {
             chip.className = 'isof-sel' + (en.long ? ' isof-sel--long' : '');
             chip.dataset.kind = en.kind;
             chip.dataset.key = en.key;
-            chip.title = en.kind === 't' ? ('点击 × 移除 ' + en.label) : ('点击输入数量，点击 × 移除 ' + en.label);
+            chip.title = en.qty ? ('点击输入数量，点击 × 移除 ' + en.label) : ('点击 × 移除 ' + en.label);
             const nm = document.createElement('span');
             nm.className = 'isof-sel-name';
             nm.textContent = en.label;
@@ -14021,8 +14099,17 @@ function smilesToCondensed(smiles) {
             document.querySelectorAll((pre ? '#isomer-pre-nmr-types' : '#isomer-nmr-types') + ' .isof-chip').forEach(c => {
                 c.classList.toggle('isof-gone', st.types.has(c.dataset.key));
             });
+            // 立体类型 chips：关闭「考虑立体异构」时全部置灰（条件不生效），
+            // 同时把已选项放回候选区（托盘不展示），避免「既不在托盘也不在候选区」的隐身状态。
+            const stereoOn = st.stereoConsider !== false;
+            const stereoSet = st.stereoTypes || new Set();
+            document.querySelectorAll((pre ? '#isomer-pre-stereo-types' : '#isomer-stereo-types') + ' .isof-chip').forEach(c => {
+                c.classList.toggle('isof-disabled', !stereoOn);
+                c.classList.toggle('isof-gone', stereoOn && stereoSet.has(c.dataset.key));
+            });
             if (els.groupEmpty) els.groupEmpty.classList.toggle('show', st.groups.size >= ISOF_GROUP_DEFS.length);
             if (els.typeEmpty) els.typeEmpty.classList.toggle('show', st.types.size >= ISOF_H_TYPE_DEFS.length);
+            if (els.stereoEmpty) els.stereoEmpty.classList.toggle('show', stereoOn && stereoSet.size >= ISOF_STEREO_DEFS.length);
         }
         function isofResetRailCollapse() {
             const f = document.getElementById('isomer-filter');
@@ -14032,7 +14119,7 @@ function smilesToCondensed(smiles) {
             f.classList.toggle('isof-collapsed', narrow);
             tgl.setAttribute('aria-expanded', String(!narrow));
         }
-        function isofBuildChipSet(gWrap, tWrap, state, onChange, owner) {
+        function isofBuildChipSet(gWrap, tWrap, state, onChange, owner, sWrap) {
             if (!gWrap || !tWrap || gWrap.childElementCount) return;
             const own = owner || (state === _isofState ? 'isomer' : 'pre');
             ISOF_GROUP_DEFS.forEach(d => {
@@ -14068,6 +14155,26 @@ function smilesToCondensed(smiles) {
                 });
                 tWrap.appendChild(chip);
             });
+            // 立体类型 chips（2026-12-11）：顺反 / 手性 / 未指定。
+            // 关闭「考虑立体异构」时整体置灰且点击无效（条件不生效）。
+            if (sWrap && !sWrap.childElementCount) {
+                ISOF_STEREO_DEFS.forEach(d => {
+                    const chip = document.createElement('span');
+                    chip.className = 'isof-chip';
+                    chip.dataset.scope = 's';
+                    chip.dataset.key = d.key;
+                    chip.textContent = d.label;
+                    chip.title = d.tip || '';
+                    chip.addEventListener('click', () => {
+                        if (state.stereoConsider === false) return;
+                        if (state.stereoTypes.has(d.key)) state.stereoTypes.delete(d.key); else state.stereoTypes.add(d.key);
+                        isofSyncTray(own);
+                        isofRefreshPalette(own);
+                        onChange();
+                    });
+                    sWrap.appendChild(chip);
+                });
+            }
         }
         function isofBuildChips() {
             isofBuildChipSet(
@@ -14075,7 +14182,8 @@ function smilesToCondensed(smiles) {
                 document.getElementById('isomer-nmr-types'),
                 _isofState,
                 isofApplyFilter,
-                'isomer'
+                'isomer',
+                document.getElementById('isomer-stereo-types')
             );
         }
         function isofInitUI() {
@@ -14088,6 +14196,14 @@ function smilesToCondensed(smiles) {
             if (nx) nx.addEventListener('change', () => { _isofState.noExch = nx.checked; isofUpdateRowTags(); isofApplyFilter(); });
             const md = document.getElementById('isomer-filter-mode');
             if (md) md.addEventListener('change', () => { _isofState.mode = md.value; isofApplyFilter(); });
+            // 考虑立体异构（2026-12-11）：开启 = 拆分显示；关闭 = 同骨架变体合并为一条、类型条件失效。
+            const sc = document.getElementById('isomer-stereo-consider');
+            if (sc) sc.addEventListener('change', () => {
+                _isofState.stereoConsider = sc.checked;
+                isofSyncTray('isomer');
+                isofRefreshPalette('isomer');
+                isofApplyFilter();
+            });
             const rs = document.getElementById('isomer-filter-reset');
             if (rs) rs.addEventListener('click', () => isofResetFilter());
             isofBindCustomUI('isomer');
@@ -14127,7 +14243,7 @@ function smilesToCondensed(smiles) {
             custom: () => (_isofState.custom || []).slice(),
             addCustom: (s) => isofAddCustom('isomer', s),
             removeCustom: (i) => isofRemoveCustom('isomer', i),
-            state: () => ({ groups: Array.from(_isofState.groups), types: Array.from(_isofState.types), custom: (_isofState.custom || []).slice(), groupCounts: Object.assign({}, _isofState.groupCounts), customCounts: Object.assign({}, _isofState.customCounts), countRaw: _isofState.countRaw, noExch: _isofState.noExch, mode: _isofState.mode }),
+            state: () => ({ groups: Array.from(_isofState.groups), types: Array.from(_isofState.types), custom: (_isofState.custom || []).slice(), groupCounts: Object.assign({}, _isofState.groupCounts), customCounts: Object.assign({}, _isofState.customCounts), countRaw: _isofState.countRaw, noExch: _isofState.noExch, mode: _isofState.mode, stereoConsider: _isofState.stereoConsider !== false, stereoTypes: Array.from(_isofState.stereoTypes || []) }),
             set: (p) => {
                 if (p) {
                     if (p.groups) _isofState.groups = new Set(p.groups);
@@ -14147,6 +14263,8 @@ function smilesToCondensed(smiles) {
                     if (typeof p.countRaw === 'string') _isofState.countRaw = p.countRaw;
                     if (typeof p.noExch === 'boolean') _isofState.noExch = p.noExch;
                     if (p.mode) _isofState.mode = p.mode;
+                    if (typeof p.stereoConsider === 'boolean') _isofState.stereoConsider = p.stereoConsider;
+                    if (p.stereoTypes) _isofState.stereoTypes = new Set(p.stereoTypes);
                 }
                 isofSyncUI();
                 isofUpdateRowTags();
@@ -14160,6 +14278,9 @@ function smilesToCondensed(smiles) {
                     name: r.textContent,
                     vis: r.style.display !== 'none',
                     checked: !!(cb && cb.checked),
+                    stereo: r._an && r._an.stereo ? { geo: !!r._an.stereo.geo, chiral: !!r._an.stereo.chiral, specified: !!r._an.stereo.specified } : null,
+                    groupSize: r._isoGroupSize || 1,
+                    isRep: r._isoIsRep !== false,
                     an: r._an ? { groups: r._an.groups, groupCounts: r._an.groupCounts, count: r._an.count, countNoExch: r._an.countNoExch, ratio: r._an.ratio, ratioNoExch: r._an.ratioNoExch, hTypes: r._an.hTypes } : null,
                 };
             }),
@@ -14336,8 +14457,10 @@ function smilesToCondensed(smiles) {
             groups: new Set(), types: new Set(), custom: [],
             groupCounts: Object.create(null), customCounts: Object.create(null),
             countRaw: '', noExch: false, mode: 'all',
+            // 立体条件（2026-12-11）：与结果面板同语义；关闭时检索按骨架去重、类型条件失效。
+            stereoConsider: true, stereoTypes: new Set(),
             limit: 60, running: false, runId: 0, runStart: 0,
-            offset: 0, scanned: 0, matches: [], seen: new Set(),
+            offset: 0, scanned: 0, matches: [], seen: new Set(), seenMode: null,
             total: 0, totalKnown: false, allCids: null, listPromise: null,
             exhausted: false, abort: null, lastError: '', scanBudget: 1200,
             originText: ''
@@ -14352,7 +14475,9 @@ function smilesToCondensed(smiles) {
                 custom: (_isofPre.custom || []).slice(),
                 groupCounts: Object.assign({}, _isofPre.groupCounts || {}),
                 customCounts: Object.assign({}, _isofPre.customCounts || {}),
-                countRaw: _isofPre.countRaw, noExch: _isofPre.noExch, mode: _isofPre.mode
+                countRaw: _isofPre.countRaw, noExch: _isofPre.noExch, mode: _isofPre.mode,
+                stereoConsider: _isofPre.stereoConsider !== false,
+                stereoTypes: Array.from(_isofPre.stereoTypes || [])
             };
         }
         function isofPreLimit() {
@@ -14381,7 +14506,9 @@ function smilesToCondensed(smiles) {
         function isofPreUpdateStatus(extra) {
             const st = document.getElementById('isomer-pre-status');
             if (!st) return;
-            const has = _isofPre.groups.size + _isofPre.types.size + (_isofPre.custom || []).length + (_isofPre.countRaw.trim() ? 1 : 0);
+            const stereoOn = _isofPre.stereoConsider !== false;
+            const has = _isofPre.groups.size + _isofPre.types.size + (_isofPre.custom || []).length + (_isofPre.countRaw.trim() ? 1 : 0)
+                + (stereoOn ? (_isofPre.stereoTypes ? _isofPre.stereoTypes.size : 0) : 0);
             st.textContent = extra || (has ? ('条件 ' + has + ' 项') : ('未选条件（按 PubChem 顺序取前 ' + isofPreLimit() + ' 个）'));
         }
         // 浮层可见性判定：CSS 里默认 display:none、展开时才写内联 display，
@@ -14431,6 +14558,8 @@ function smilesToCondensed(smiles) {
             if (md) md.value = _isofPre.mode;
             const lim = document.getElementById('isomer-pre-limit');
             if (lim) lim.value = String(_isofPre.limit);
+            const sc = document.getElementById('isomer-pre-stereo-consider');
+            if (sc) sc.checked = _isofPre.stereoConsider !== false;
         }
         function isofPreResetFilter() {
             if (_isofPre.running) return;   // 检索中不改条件，避免前后结果语义不一致
@@ -14439,6 +14568,8 @@ function smilesToCondensed(smiles) {
             _isofPre.groupCounts = Object.create(null);
             _isofPre.customCounts = Object.create(null);
             _isofPre.countRaw = ''; _isofPre.noExch = false; _isofPre.mode = 'all';
+            _isofPre.stereoConsider = true;
+            if (_isofPre.stereoTypes) _isofPre.stereoTypes.clear();
             isofCustomHint('pre', '');
             isofPreSyncUI();
             isofPreUpdateStatus();
@@ -14451,7 +14582,8 @@ function smilesToCondensed(smiles) {
                 document.getElementById('isomer-pre-nmr-types'),
                 _isofPre,
                 () => { isofPreUpdateStatus(); },
-                'pre'
+                'pre',
+                document.getElementById('isomer-pre-stereo-types')
             );
             isofBindCustomUI('pre');
             const cnt = document.getElementById('isomer-pre-nmr-count');
@@ -14464,6 +14596,14 @@ function smilesToCondensed(smiles) {
             if (nx) nx.addEventListener('change', () => { _isofPre.noExch = nx.checked; isofPreUpdateStatus(); });
             const md = document.getElementById('isomer-pre-filter-mode');
             if (md) md.addEventListener('change', () => { _isofPre.mode = md.value; isofPreUpdateStatus(); });
+            // 考虑立体异构（2026-12-11）：检索中不允许改（去重键语义会前后不一致）。
+            const sc = document.getElementById('isomer-pre-stereo-consider');
+            if (sc) sc.addEventListener('change', () => {
+                if (_isofPre.running) { sc.checked = _isofPre.stereoConsider !== false; return; }
+                _isofPre.stereoConsider = sc.checked;
+                isofPreSyncUI();
+                isofPreUpdateStatus();
+            });
             const lim = document.getElementById('isomer-pre-limit');
             if (lim) lim.addEventListener('change', () => { _isofPre.limit = isofPreLimit(); _isofPre.scanBudget = isofPreScanBudget(); isofPreUpdateStatus(); });
             const rs = document.getElementById('isomer-pre-filter-reset');
@@ -14541,12 +14681,14 @@ function smilesToCondensed(smiles) {
                 _isofPre.groupCounts = Object.create(null);
                 _isofPre.customCounts = Object.create(null);
                 _isofPre.countRaw = ''; _isofPre.noExch = false; _isofPre.mode = 'all';
+                _isofPre.stereoConsider = true;
+                if (_isofPre.stereoTypes) _isofPre.stereoTypes.clear();
                 isofCustomHint('pre', '');
             }
             _isofPre.formula = formula;
             _isofPre.threshold = threshold || ISOF_PRESEARCH_THRESHOLD;
             _isofPre.offset = 0; _isofPre.scanned = 0;
-            _isofPre.matches = []; _isofPre.seen = new Set();
+            _isofPre.matches = []; _isofPre.seen = new Set(); _isofPre.seenMode = null;
             _isofPre.runStart = 0; _isofPre.total = 0; _isofPre.totalKnown = false;
             _isofPre.allCids = null; _isofPre.listPromise = null;
             _isofPre.exhausted = false; _isofPre.abort = null; _isofPre.lastError = '';
@@ -14597,7 +14739,7 @@ function smilesToCondensed(smiles) {
         async function runIsomerPresearch(opts) {
             opts = opts || {};
             if (_isofPre.running || !_isofPre.formula) return;
-            const resume = !!opts.resume;
+            let resume = !!opts.resume;
             const fromResults = !!opts.fromResults;
             const cnt = document.getElementById('isomer-pre-nmr-count');
             const expr = isofParseNmrRatio(_isofPre.countRaw);
@@ -14607,12 +14749,16 @@ function smilesToCondensed(smiles) {
                 return;
             }
             const eff = expr === null ? null : expr;
+            const mergeStereo = _isofPre.stereoConsider === false;
+            // 续检时若「考虑立体异构」已切换，去重键语义不同（isoSmiles ↔ smiles），
+            // 必须重新开始收集，否则 seen 集合混合两种键会漏/重。
+            if (resume && _isofPre.seenMode != null && _isofPre.seenMode !== mergeStereo) resume = false;
             _isofPre.limit = isofPreLimit();
             _isofPre.scanBudget = isofPreScanBudget();
             hideSmilesKeypad();   // 开始检索时收起键盘，避免浮层挡住进度条
             if (!resume) {
                 _isofPre.offset = 0; _isofPre.scanned = 0;
-                _isofPre.matches = []; _isofPre.seen = new Set();
+                _isofPre.matches = []; _isofPre.seen = new Set(); _isofPre.seenMode = mergeStereo;
                 _isofPre.exhausted = false; _isofPre.total = 0; _isofPre.totalKnown = false;
                 _isofPre.allCids = null;
             }
@@ -14666,11 +14812,24 @@ function smilesToCondensed(smiles) {
                             if (_isofPre.matches.length >= target) break;
                             const it = isofNormalizeProperty(x, _isofPre.formula);
                             if (!it) continue;
-                            // 去重键用立体 SMILES（顺/反与手性异构体不被合并）
-                            const key = it.isoSmiles || it.smiles;
-                            if (_isofPre.seen.has(key)) continue;
+                            // 去重键（2026-12-11）：开启「考虑立体异构」用立体 SMILES（顺/反与手性各自保留）；
+                            // 关闭时按拓扑 SMILES 合并，同骨架只收一条（优先未指定立体的条目作代表）。
+                            const key = mergeStereo ? (it.smiles || it.isoSmiles) : (it.isoSmiles || it.smiles);
+                            if (_isofPre.seen.has(key)) {
+                                if (mergeStereo && !/[@\\/]/.test(it.isoSmiles || '')) {
+                                    const ex = _isofPre.matches.find(m => (m.smiles || m.isoSmiles) === key);
+                                    if (ex && /[@\\/]/.test(ex.isoSmiles || '')) {
+                                        let an2 = null;
+                                        try { an2 = isofAnalyzeStructure(it.isoSmiles || it.smiles); } catch (e) { an2 = null; }
+                                        if (isofRowMatches(an2, eff, _isofPre)) { Object.assign(ex, it); ex._an = an2; }
+                                    }
+                                }
+                                continue;
+                            }
+                            // 分析用立体 SMILES（2026-12-11）：分析器入口会先捕获 @ / \ 标记再剥除；
+                            // 传拓扑式会让「顺反 / 手性 / 未指定」筛选全部失效。
                             let an = null;
-                            try { an = isofAnalyzeStructure(it.smiles); } catch (e) { an = null; }
+                            try { an = isofAnalyzeStructure(it.isoSmiles || it.smiles); } catch (e) { an = null; }
                             if (!isofRowMatches(an, eff, _isofPre)) continue;
                             it._an = an;   // 结果面板直接复用，避免二次分析
                             _isofPre.seen.add(key);
@@ -14763,6 +14922,8 @@ function smilesToCondensed(smiles) {
                     if (typeof p.countRaw === 'string') _isofPre.countRaw = p.countRaw;
                     if (typeof p.noExch === 'boolean') _isofPre.noExch = p.noExch;
                     if (p.mode) _isofPre.mode = p.mode;
+                    if (typeof p.stereoConsider === 'boolean') _isofPre.stereoConsider = p.stereoConsider;
+                    if (p.stereoTypes) _isofPre.stereoTypes = new Set(p.stereoTypes);
                     if (p.limit) { _isofPre.limit = p.limit; const sel = document.getElementById('isomer-pre-limit'); if (sel) sel.value = String(p.limit); }
                 }
                 isofPreSyncUI();
@@ -15235,9 +15396,29 @@ if (smilesInput) smilesInput.value = smilesToUse;
             if (!list) return;
             list.innerHTML = '';
             if (_skeletalThumbObserver) _skeletalThumbObserver.disconnect();   // 丢弃上一批缩略图观察目标
+            // 立体异构分组（2026-12-11）：按拓扑 SMILES 归组，关闭「考虑立体异构」时
+            // 每组只显示一条代表行（优先未指定立体标记的条目），徽标标注组内变体数。
+            // 分组信息与当前开关无关地预计算，开关切换只影响 isofApplyFilter 的可见性。
+            const stereoGroups = new Map();
+            items.forEach((it, idx) => {
+                const k = it.smiles || it.isoSmiles || ('#' + idx);
+                if (!stereoGroups.has(k)) stereoGroups.set(k, []);
+                stereoGroups.get(k).push(idx);
+            });
+            const stereoRep = new Map();
+            stereoGroups.forEach(idxs => {
+                let rep = idxs[0];
+                const unspec = idxs.find(i => !/[@\\/]/.test(items[i].isoSmiles || items[i].smiles || ''));
+                if (unspec !== undefined) rep = unspec;
+                idxs.forEach(i => stereoRep.set(i, rep));
+            });
             items.forEach((it, idx) => {
                 const row = document.createElement('label');
                 row.className = 'isomer-row';
+                row._isoGroupKey = it.smiles || it.isoSmiles || ('#' + idx);
+                row._isoGroupSize = (stereoGroups.get(row._isoGroupKey) || [idx]).length;
+                row._isoIsRep = stereoRep.get(idx) === idx;
+                row._isoMergedBadge = null;
                 const cb = document.createElement('input');
                 cb.type = 'checkbox'; cb.value = String(idx);
                 // 勾选状态变化同步计数。陷阱：行 label 上的 click 翻转 + label 原生激活 = 双重翻转净无效，
@@ -15277,13 +15458,26 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     st.title = '该候选带立体化学标记（@/@@ 或顺反 / \\）';
                     line1.appendChild(st);
                 }
+                // 合并显示徽标（2026-12-11）：关闭「考虑立体异构」时代表行显示
+                // 「N 个立体异构体」，title 列出组内全部立体 SMILES 供对照。
+                if (row._isoIsRep && row._isoGroupSize > 1) {
+                    const gb = document.createElement('span');
+                    gb.className = 'iso-stereo-merged';
+                    gb.textContent = row._isoGroupSize + ' 个立体异构体';
+                    gb.title = (stereoGroups.get(row._isoGroupKey) || [])
+                        .map(i => items[i].isoSmiles || items[i].smiles).join('  |  ');
+                    gb.style.display = 'none';   // 由 isofApplyFilter 按开关切换
+                    line1.appendChild(gb);
+                    row._isoMergedBadge = gb;
+                }
                 info.appendChild(line1);
                 // 第二行：官能团 + ¹H NMR 标签（筛选依据的可视化，isofUpdateRowTags 填充）
                 const line2 = document.createElement('div');
                 line2.className = 'isof-tags';
                 info.appendChild(line2);
                 if (it._an === undefined) {
-                    try { it._an = isofAnalyzeStructure(it.smiles); } catch (e) { it._an = null; }
+                    // 分析用立体 SMILES（2026-12-11），否则「顺反 / 手性 / 未指定」条件恒为未指定
+                    try { it._an = isofAnalyzeStructure(it.isoSmiles || it.smiles); } catch (e) { it._an = null; }
                 }
                 row._an = it._an;
                 info.title = (it.cond ? it.cond + '   |   ' : '') + dispSmiles;
@@ -15337,6 +15531,8 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 _isofState.countRaw = opts.filter.countRaw || '';
                 _isofState.noExch = !!opts.filter.noExch;
                 _isofState.mode = opts.filter.mode || 'all';
+                _isofState.stereoConsider = opts.filter.stereoConsider !== false;
+                _isofState.stereoTypes = new Set(opts.filter.stereoTypes || []);
                 isofSyncUI();
                 isofUpdateRowTags();
                 isofApplyFilter();
