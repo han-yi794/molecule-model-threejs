@@ -196,11 +196,21 @@ class AssertionCollector {
                 const af = getComputedStyle(sw, '::after');
                 return { w: Math.round(parseFloat(cs.width)), h: Math.round(parseFloat(cs.height)), border: cs.borderTopColor, knob: af.transform, knobBg: af.backgroundColor, checked: chk.checked, cls: sw.className, rows: document.querySelectorAll('#view-panel .toggle-row .switch').length };
             });
+            // 玻璃外观（2026-12-14）：backdrop-filter 下 120ms CSS 过渡可能被推迟到数百 ms，
+            // 固定等待会读到过渡起始帧 → 轮询到终态再断言。
+            const waitSwitch = (on, timeout = 15000) => page.waitForFunction((on) => {
+                const chk = document.getElementById('chk-grid');
+                const sw = chk.nextElementSibling;
+                const cs = getComputedStyle(sw);
+                const af = getComputedStyle(sw, '::after');
+                if (on) return /240, 180, 90/.test(cs.borderTopColor) && /matrix\(1, 0, 0, 1, 12/.test(af.transform);
+                return !/240, 180, 90/.test(cs.borderTopColor) && (/none/.test(af.transform) || /matrix\(1, 0, 0, 1, 0, 0\)/.test(af.transform));
+            }, on, { timeout });
             await page.evaluate(() => { document.getElementById('chk-grid').checked = false; });
-            await page.waitForTimeout(260);
+            await waitSwitch(false);
             const off = await readSwitch();
             await page.evaluate(() => { document.getElementById('chk-grid').checked = true; });
-            await page.waitForTimeout(260);
+            await waitSwitch(true);
             const on = await readSwitch();
             await page.evaluate(() => { document.getElementById('chk-grid').checked = false; });
             const ac = new AssertionCollector();

@@ -58,6 +58,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             { bar: s1.bar, brand: s1.brandText, h1: s1.h1Text + '/' + s1.h1Size, btns: s1.btns, overlap });
 
         // S2 三栏网格：152 / 自适应 / 224，8px 外边距、12px 间距；状态条 30px 在画布井底部
+        // 2026-12-13 玻璃外观：3D 层改为全窗口 fixed（#canvas-host 铺满视口），仍在三栏之下
         const s2 = await page.evaluate(() => {
             const r = (id) => { const el = document.getElementById(id); if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), r: Math.round(b.right), b: Math.round(b.bottom) }; };
             const shell = document.getElementById('shell');
@@ -74,17 +75,20 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             s2.build.w === 152 && s2.inspect.w === 224 && s2.build.x === 8 && s2.inspect.r === s2.viewport.w - 8
             && s2.well.x === s2.build.r + 12 && s2.inspect.x === s2.well.r + 12
             && s2.gap === '12px' && s2.pad === '12px 8px 8px 8px'
-            && s2.bar.h === 30 && s2.bar.b === s2.well.b - 1 && s2.canvasHost.h === s2.well.h - 32,
-            { build: s2.build, well: s2.well, inspect: s2.inspect, bar: s2.bar, pad: s2.pad, gap: s2.gap, cols: s2.cols });
+            && s2.bar.h === 30 && s2.bar.b === s2.well.b - 1
+            && s2.canvasHost.x === 0 && s2.canvasHost.y === 0
+            && s2.canvasHost.w === s2.viewport.w && s2.canvasHost.h === s2.viewport.h,
+            { build: s2.build, well: s2.well, inspect: s2.inspect, bar: s2.bar, canvasHost: s2.canvasHost, pad: s2.pad, gap: s2.gap, cols: s2.cols });
 
-        // S3 面板边界：1px 边框 + 8px 圆角 + 无阴影；抽屉贴右只靠 1px 左边线（重阴影检查项）
+        // S3 面板边界：1px 玻璃描边 + 8px 圆角 + 玻璃阴影/内高光；抽屉贴右只靠 1px 左边线
         const s3 = await page.evaluate(() => {
-            const read = (id) => { const el = document.getElementById(id); if (!el) return null; const cs = getComputedStyle(el); return { border: cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor, borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor, radius: cs.borderTopLeftRadius, shadow: cs.boxShadow }; };
+            const read = (id) => { const el = document.getElementById(id); if (!el) return null; const cs = getComputedStyle(el); return { border: cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor, borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor, radius: cs.borderTopLeftRadius, shadow: cs.boxShadow, blur: cs.backdropFilter || cs.webkitBackdropFilter }; };
             return { inspect: read('inspect-panel'), group: read('group-sidebar'), atoms: read('sidebar'), drawer: read('input-panel') };
         });
-        const cardOk = (o) => o && o.border === '1px solid rgb(35, 37, 43)' && o.radius === '8px' && o.shadow === 'none';
-        const drawerOk = s3.drawer && s3.drawer.borderLeft === '1px solid rgb(35, 37, 43)' && s3.drawer.border.startsWith('0px none') && s3.drawer.radius === '0px' && s3.drawer.shadow === 'none';
-        step('S3 面板/抽屉：1px 边框 + 8px 圆角 + 无阴影（不漂浮）',
+        const cardOk = (o) => o && o.border === '1px solid rgba(255, 255, 255, 0.1)' && o.radius === '8px'
+            && /rgba\(0, 0, 0, 0\.3\) 0px 12px 34px/.test(o.shadow) && /blur\(12px\)/.test(o.blur);
+        const drawerOk = s3.drawer && s3.drawer.borderLeft === '1px solid rgba(255, 255, 255, 0.1)' && s3.drawer.border.startsWith('0px none') && s3.drawer.radius === '0px' && /rgba\(0, 0, 0, 0\.3\) 0px 12px 34px/.test(s3.drawer.shadow);
+        step('S3 面板/抽屉：1px 玻璃描边 + 8px 圆角 + 磨砂与玻璃阴影',
             cardOk(s3.group) && cardOk(s3.atoms) && cardOk(s3.inspect) && drawerOk,
             s3);
 
@@ -143,7 +147,9 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             return window.__dragMode.project(a.p[0], a.p[1], a.p[2]);
         });
         await page.mouse.click(sp.x, sp.y);
-        await page.waitForTimeout(600);
+        // 玻璃面板 backdrop-filter 在软件光栅下每帧成本高，检查器读数可能晚于固定延时
+        await page.waitForFunction(() => document.querySelectorAll('#inspect-body .kv').length >= 2, null, { timeout: 15000 });
+        await page.waitForTimeout(100);
         const s6 = await page.evaluate(() => ({
             hero: document.querySelector('#inspect-body .ins-hero') ? document.querySelector('#inspect-body .ins-hero').innerText.replace(/\n/g, ' ') : '',
             kvs: [...document.querySelectorAll('#inspect-body .kv')].map(k => k.innerText.replace(/\n/g, ' ')),
@@ -156,15 +162,23 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             s6);
 
         // S7 生成抽屉：360px 贴右、顶栏下方；开合只平移不挤压三栏
+        // 玻璃外观后 CSS 过渡在软件光栅环境启动可能晚于固定延时，改为等可见再读
         const before = await page.evaluate(() => document.getElementById('well').getBoundingClientRect().width);
         await page.click('#btn-open-input');
-        await page.waitForTimeout(500);
+        await page.waitForFunction(() => {
+            const d = document.getElementById('input-panel');
+            const r = d.getBoundingClientRect();
+            return d.classList.contains('open') && getComputedStyle(d).visibility === 'visible'
+                && Math.round(r.x) === innerWidth - 360;
+        }, null, { timeout: 15000 });
+        await page.waitForTimeout(100);
         const s7a = await page.evaluate(() => {
             const d = document.getElementById('input-panel'); const r = d.getBoundingClientRect();
             return { x: Math.round(r.x), w: Math.round(r.width), top: Math.round(r.top), h: Math.round(r.height), open: d.classList.contains('open'), vis: getComputedStyle(d).visibility, wellW: document.getElementById('well').getBoundingClientRect().width };
         });
         await page.keyboard.press('Escape');
-        await page.waitForTimeout(500);
+        await page.waitForFunction(() => !document.getElementById('input-panel').classList.contains('open'), null, { timeout: 5000 });
+        await page.waitForTimeout(300);
         const s7b = await page.evaluate(() => {
             const d = document.getElementById('input-panel');
             return { open: d.classList.contains('open'), vis: getComputedStyle(d).visibility, wellW: document.getElementById('well').getBoundingClientRect().width };

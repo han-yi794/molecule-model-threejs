@@ -26,12 +26,32 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
     const step = (name, ok, detail) => report.results.push({ name, ok: !!ok, detail });
     const overlayShown = () => page.evaluate(() => getComputedStyle(document.getElementById('help-overlay')).display !== 'none');
     const settle = async () => { await page.waitForTimeout(320); };
+    // 玻璃外观（2026-12-14）：backdrop-filter 让 headless 软件光栅下的 WAAPI 动画/过渡显著延后，
+    // 固定 settle 会读到动画第一帧（卡片 scale(.96) → 宽度 620→595、关闭后 display 仍 flex）。
+    // 打开等 overlay+card 真正到位（opacity 1、transform 归位），关闭等 display:none。
+    const waitHelp = (want, timeout = 15000) => page.waitForFunction((want) => {
+        const ov = document.getElementById('help-overlay');
+        const card = document.getElementById('help-card');
+        if (!ov || !card) return false;
+        const ocs = getComputedStyle(ov);
+        if (want === 'open') {
+            const ccs = getComputedStyle(card);
+            return ocs.display === 'flex' && ocs.visibility !== 'hidden' && Number(ocs.opacity) > 0.99
+                && Number(ccs.opacity) > 0.99
+                && (ccs.transform === 'none' || ccs.transform === 'matrix(1, 0, 0, 1, 0, 0)');
+        }
+        return ocs.display === 'none';
+    }, want, { timeout });
+    const waitInputHidden = () => page.waitForFunction(() => {
+        const p = document.getElementById('input-panel');
+        return !p || getComputedStyle(p).visibility === 'hidden';
+    }, null, { timeout: 15000 });
 
     try {
         await page.goto(PAGE_URL, { waitUntil: 'networkidle', timeout: 60000 });
         await page.waitForFunction(() => !!(window.__panels && window.__diag), null, { timeout: 30000 });
         await page.evaluate(() => window.__setInputPanelOpen(false));
-        await settle();
+        await waitInputHidden();
 
         // H1 旧角落控件删除 + 帮助按钮在顶栏 + 浮层默认隐藏
         const h1 = await page.evaluate(() => {
@@ -55,7 +75,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // H2 点击打开：四段内容齐全（鼠标 / 快捷键 / 拖动方式 / 提示）+ Esc 说明
         await page.click('#btn-help');
-        await settle();
+        await waitHelp('open');
         const h2 = await page.evaluate(() => {
             const ov = document.getElementById('help-overlay');
             const card = document.getElementById('help-card');
@@ -81,32 +101,32 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             && /0\.25Å/.test(h2.text) && /Esc/.test(h2.text) && /生成抽屉/.test(h2.text),
             { shown: h2.shown, heads: h2.heads, text: h2.text.slice(0, 200) });
 
-        // H3 卡片居中、尺寸受控、不溢出视口
-        step('H3 帮助卡片居中且不溢出视口（圆角 + 可滚动）',
+        // H3 卡片居中、尺寸受控、不溢出视口（玻璃卡片带阴影，2026-12-14 起不再是平面卡片）
+        step('H3 帮助卡片居中且不溢出视口（圆角 + 玻璃阴影 + 可滚动）',
             Math.abs(h2.rect.x + h2.rect.w / 2 - h2.vw / 2) <= 2
             && h2.rect.w === 620 && h2.rect.h <= h2.vh - 48 && h2.overflowX === 0
-            && h2.radius === '8px' && h2.shadow === 'none',
-            h2.rect);
+            && h2.radius === '8px' && h2.shadow !== 'none',
+            { ...h2.rect, radius: h2.radius, shadow: h2.shadow, overflowX: h2.overflowX });
         await page.screenshot({ path: SHOT + 'help_open.png' });
 
         // H4 ✕ 关闭
         await page.click('#help-close');
-        await settle();
+        await waitHelp('closed');
         const h4 = !(await overlayShown());
 
         // H5 点暗背景关闭
         await page.click('#btn-help');
-        await settle();
+        await waitHelp('open');
         await page.mouse.click(12, 880);   // 浮层空白处（卡片外）
-        await settle();
+        await waitHelp('closed');
         const h5 = !(await overlayShown());
 
         // H6 Escape 关闭（与生成抽屉的分层关闭互不干扰）
         await page.click('#btn-help');
-        await settle();
+        await waitHelp('open');
         const h6a = await overlayShown();
         await page.keyboard.press('Escape');
-        await settle();
+        await waitHelp('closed');
         const h6b = await overlayShown();
         const drawerAfterEsc = await page.evaluate(() => document.getElementById('input-panel').classList.contains('open'));
         step('H4/H5/H6 ✕ / 点暗背景 / Escape 三种方式都能关闭操作指南',
@@ -145,7 +165,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
         await page.setViewportSize({ width: 390, height: 844 });
         await page.waitForTimeout(350);
         await page.click('#btn-help');
-        await settle();
+        await waitHelp('open');
         const h8 = await page.evaluate(() => {
             const ov = document.getElementById('help-overlay');
             const card = document.getElementById('help-card');
@@ -168,7 +188,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // H9 手机端 Escape 也能关
         await page.keyboard.press('Escape');
-        await settle();
+        await waitHelp('closed');
         step('H9 手机端 Escape 关闭帮助浮层', !(await overlayShown()), {});
 
         // H10 零 console 错误

@@ -262,7 +262,9 @@ function check(name, ok, detail) {
   await page.waitForTimeout(300);
   const torsionBeforeLock = await page.evaluate(() => ({ active: window.__torsion.active(), axis: window.__torsion.axisVisible() }));
   await page.keyboard.press('l');
-  await page.waitForTimeout(300);
+  // 键菜单关闭走 120ms 淡出动画，玻璃/软件光栅下可能延后，等状态稳定
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('bond-type-menu')).display === 'none', null, { timeout: 15000 });
+  await page.waitForTimeout(100);
   const afterLock = await page.evaluate(() => ({
     menu: getComputedStyle(document.getElementById('bond-type-menu')).display,
     active: window.__torsion.active(),

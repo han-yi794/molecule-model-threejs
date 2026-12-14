@@ -64,6 +64,18 @@
 
             --font: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
             --mono: "Cascadia Mono", Consolas, "Segoe UI", monospace;
+
+            /* 毛玻璃 token（2026-12-13 外观改造）：半透明深色 + backdrop-filter 磨砂。
+               3D 场景铺满全窗口、位于玻璃 UI 之下，面板能透出背后原子轮廓。 */
+            --glass-bg:        rgba(14, 16, 21, 0.36);
+            --glass-bg-strong: rgba(12, 14, 19, 0.54);
+            --glass-border:    rgba(255, 255, 255, 0.10);
+            --glass-inset:     inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            --glass-sheen:     linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0) 28%);
+            --glass-shadow:    0 12px 34px rgba(0, 0, 0, 0.30);
+            --topbar-shadow:   0 8px 26px rgba(0, 0, 0, 0.20);
+            --glass-blur: 12px;
+            --panel-filter: blur(var(--glass-blur)) saturate(150%);
         }
 
         * { box-sizing: border-box; }
@@ -73,13 +85,92 @@
             margin: 0;
             height: 100%;
             overflow: hidden;
-            background: var(--well);
+            /* 3D 场景透明后，body 只留加载瞬间的兜底深色；可见背景由 #backdrop 承担 */
+            background: #07090d;
             font-family: var(--font);
             color: var(--text);
             touch-action: pan-y pinch-zoom;
             -webkit-font-smoothing: antialiased;
         }
         body { font-size: var(--fs-md); line-height: 1.45; }
+
+        /* ================================================================
+           0. 背景：深色渐变 + 缓慢漂移的色晕 + 细微噪点（玻璃面板的衬底）
+           ================================================================ */
+        #backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            overflow: hidden;
+            pointer-events: none;
+            background:
+                radial-gradient(1200px 820px at 16% 12%, rgba(48, 84, 144, 0.30), transparent 62%),
+                radial-gradient(1000px 760px at 84% 78%, rgba(24, 112, 110, 0.24), transparent 64%),
+                radial-gradient(900px 620px at 62% 4%, rgba(148, 102, 44, 0.16), transparent 62%),
+                linear-gradient(155deg, #0a0d13 0%, #0c0f16 46%, #080a0e 100%);
+        }
+        .blob {
+            position: absolute;
+            border-radius: 50%;
+            filter: blur(92px);
+            mix-blend-mode: screen;
+            opacity: 0.62;
+            will-change: transform;
+            animation: drift 26s ease-in-out infinite alternate;
+        }
+        .blob.b1 {
+            width: 580px; height: 580px; left: -150px; top: 4%;
+            background: radial-gradient(circle, rgba(66, 122, 208, 0.62), rgba(66, 122, 208, 0) 68%);
+            --dx: 64px; --dy: 46px;
+        }
+        .blob.b2 {
+            width: 620px; height: 620px; right: -180px; top: 38%;
+            background: radial-gradient(circle, rgba(28, 152, 142, 0.48), rgba(28, 152, 142, 0) 68%);
+            --dx: -58px; --dy: -34px;
+            animation-duration: 31s;
+            animation-delay: -6s;
+        }
+        .blob.b3 {
+            width: 460px; height: 460px; left: 48%; top: -170px;
+            background: radial-gradient(circle, rgba(208, 142, 52, 0.38), rgba(208, 142, 52, 0) 68%);
+            --dx: 44px; --dy: 52px;
+            animation-duration: 28s;
+            animation-delay: -11s;
+        }
+        .blob.b4 {
+            width: 440px; height: 440px; left: 34%; bottom: -210px;
+            background: radial-gradient(circle, rgba(122, 88, 196, 0.36), rgba(122, 88, 196, 0) 68%);
+            --dx: -40px; --dy: -46px;
+            animation-duration: 34s;
+            animation-delay: -4s;
+        }
+        /* 让两侧面板背后也有可见层次，磨砂才看得出来 */
+        .blob.b5 {
+            width: 540px; height: 540px; left: -130px; bottom: 0;
+            background: radial-gradient(circle, rgba(58, 100, 176, 0.46), rgba(58, 100, 176, 0) 68%);
+            --dx: 50px; --dy: -40px;
+            animation-duration: 29s;
+            animation-delay: -16s;
+        }
+        .blob.b6 {
+            width: 580px; height: 580px; right: -150px; top: 4%;
+            background: radial-gradient(circle, rgba(96, 136, 200, 0.38), rgba(96, 136, 200, 0) 70%);
+            --dx: -46px; --dy: 42px;
+            animation-duration: 33s;
+            animation-delay: -20s;
+        }
+        @keyframes drift {
+            from { transform: translate3d(0, 0, 0) scale(1); }
+            to   { transform: translate3d(var(--dx, 40px), var(--dy, -30px), 0) scale(1.12); }
+        }
+        #backdrop::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            opacity: 0.035;
+            pointer-events: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+        }
 
         button, input, select, textarea { font-family: inherit; }
         button { color: inherit; }
@@ -93,8 +184,8 @@
         .scroll-y { overflow-y: auto; overscroll-behavior: contain; }
         .scroll-y::-webkit-scrollbar, #well ::-webkit-scrollbar { width: 6px; height: 6px; }
         .scroll-y::-webkit-scrollbar-track { background: transparent; }
-        .scroll-y::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-        .scroll-y::-webkit-scrollbar-thumb:hover { background: #2f3238; }
+        .scroll-y::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 3px; }
+        .scroll-y::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.20); }
 
         /* 焦点环：唯一的琥珀描边之一 */
         :focus-visible {
@@ -112,12 +203,25 @@
         #app {
             position: fixed;
             inset: 0;
+            z-index: 1;
             display: flex;
             flex-direction: column;
-            background: var(--ground);
+            background: transparent;
+            /* 3D 场景是全窗口背景层：空白区域（画布井、栏间空隙）的指针事件穿透到 canvas */
+            pointer-events: none;
+        }
+        /* 玻璃 UI：只有实体表面接收指针事件，空隙放行给 3D 场景 */
+        #topbar, #view-panel, #mobilebar, #status-bar, #mode-badge,
+        .panel, .build-tabs, #input-panel, #place-banner,
+        #isomer-panel, #isomer-pre-panel, #help-overlay, #skeletal-lightbox,
+        #formula-keypad, #smiles-keypad, #bond-type-menu, #hybridization-menu,
+        #candidate-panel, #oversize-confirm {
+            pointer-events: auto;
         }
 
         #topbar {
+            position: relative;
+            z-index: 60;
             flex: 0 0 var(--topbar-h);
             display: flex;
             align-items: center;
@@ -125,6 +229,12 @@
             /* 左内边距 18：与 8px 面板边距错开，文字不贴屏幕边（设计检查项 edge-text） */
             padding: 0 12px 0 18px;
             min-width: 0;
+            background-color: var(--glass-bg-strong);
+            background-image: var(--glass-sheen);
+            border-bottom: 1px solid var(--glass-border);
+            box-shadow: var(--glass-inset), var(--topbar-shadow);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
         }
         .brand {
             font-size: var(--fs-md);
@@ -134,7 +244,7 @@
             white-space: nowrap;
             user-select: none;
         }
-        .topbar-sep { width: 1px; height: 16px; background: var(--rule); flex: 0 0 1px; }
+        .topbar-sep { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.09); flex: 0 0 1px; }
 
         #molecule-name {
             margin: 0;
@@ -157,7 +267,7 @@
             gap: 2px;
             min-width: 0;
         }
-        .tb-sep { width: 1px; height: 18px; background: var(--rule); margin: 0 6px; flex: 0 0 1px; }
+        .tb-sep { width: 1px; height: 18px; background: rgba(255, 255, 255, 0.09); margin: 0 6px; flex: 0 0 1px; }
 
         .tb-btn {
             height: var(--control-h);
@@ -178,29 +288,34 @@
             white-space: nowrap;
             transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
         }
-        .tb-btn:hover { background: var(--active); color: var(--text); }
-        .tb-btn:active { background: #26282e; }
+        .tb-btn:hover {
+            background: rgba(255, 255, 255, 0.07);
+            border-color: rgba(255, 255, 255, 0.07);
+            color: var(--text);
+        }
+        .tb-btn:active { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.10); }
         .tb-icon { width: var(--control-h); padding: 0; }
         .tb-primary {
-            background: var(--active);
-            border-color: var(--control);
+            background: rgba(255, 255, 255, 0.075);
+            border-color: rgba(255, 255, 255, 0.15);
             color: var(--text);
             font-weight: 600;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
         }
-        .tb-primary:hover { background: #26282e; border-color: #6d7179; }
-        .tb-outline { border-color: var(--control); color: var(--text); }
-        .tb-outline:hover { background: var(--active); border-color: #6d7179; }
+        .tb-primary:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.24); }
+        .tb-outline { border-color: rgba(255, 255, 255, 0.14); color: var(--text); }
+        .tb-outline:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.24); }
         .tb-btn:disabled { opacity: 0.55; cursor: default; }
-        .tb-btn:disabled:hover { background: transparent; color: var(--muted); }
-        .tb-danger:hover { color: var(--negative); background: var(--active); }
+        .tb-btn:disabled:hover { background: transparent; border-color: transparent; color: var(--muted); }
+        .tb-danger:hover { color: #ff97a9; border-color: transparent; }
         #btn-undo.hist-empty, #btn-redo.hist-empty { color: var(--faint); }
         /* 分子结构锁：开启时锁图标点亮为琥珀色（唯一的 chrome 强调色用法） */
         #btn-lock-molecule.tb-locked {
             color: var(--accent);
-            background: var(--active);
+            background: rgba(240, 180, 90, 0.10);
             border-color: rgba(240, 180, 90, 0.45);
         }
-        #btn-lock-molecule.tb-locked:hover { background: #26282e; }
+        #btn-lock-molecule.tb-locked:hover { background: rgba(240, 180, 90, 0.16); border-color: rgba(240, 180, 90, 0.55); }
 
         #shell {
             flex: 1 1 auto;
@@ -216,14 +331,28 @@
            2. 面板通用
            ================================================================ */
         .panel {
-            background: var(--surface);
-            border: 1px solid var(--border);
+            position: relative;
+            background-color: var(--glass-bg);
+            background-image: var(--glass-sheen);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
             display: flex;
             flex-direction: column;
             min-height: 0;
             overflow: hidden;
             color: var(--text);
+            box-shadow: var(--glass-shadow), var(--glass-inset);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
+            transition: background-color 200ms ease, border-color 200ms ease;
+        }
+        .panel::before {
+            content: "";
+            position: absolute;
+            inset: 0 0 auto;
+            height: 1px;
+            pointer-events: none;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
         }
         .panel-head {
             flex: 0 0 auto;
@@ -237,7 +366,7 @@
             color: var(--text);
             transition: background 120ms ease;
         }
-        .panel-head:hover { background: var(--active); }
+        .panel-head:hover { background: rgba(255, 255, 255, 0.045); }
         .panel-title {
             font-size: var(--fs-lg);
             font-weight: 600;
@@ -255,7 +384,7 @@
         }
         .panel-body::-webkit-scrollbar { width: 6px; }
         .panel-body::-webkit-scrollbar-track { background: transparent; }
-        .panel-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        .panel-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 3px; }
 
         /* 收起：44px 轨道（图标 + 竖排标题） */
         #build-panel.collapsed > .panel,
@@ -294,7 +423,9 @@
             gap: var(--gap);
             min-height: 0;
             min-width: 0;
+            pointer-events: none;
         }
+        #build-panel > .panel, #build-panel > .build-tabs { pointer-events: auto; }
         #group-sidebar, #sidebar { flex: 1 1 auto; min-height: 0; }
 
         /* 构建库切换（基团 / 元素）：同一时刻只显示一组，两组都是单列球形卡片 */
@@ -304,9 +435,11 @@
             gap: 2px;
             margin: 8px 8px 0;
             padding: 2px;
-            background: var(--sunken);
-            border: 1px solid var(--border);
+            background-color: rgba(8, 9, 11, 0.52);
+            border: 1px solid var(--glass-border);
             border-radius: 7px;
+            backdrop-filter: blur(14px) saturate(140%);
+            -webkit-backdrop-filter: blur(14px) saturate(140%);
         }
         .build-tab {
             flex: 1 1 0;
@@ -322,8 +455,12 @@
             cursor: pointer;
             transition: background 120ms ease, color 120ms ease;
         }
-        .build-tab:hover { color: var(--text); background: var(--raised); }
-        .build-tab[aria-selected="true"] { background: var(--active); color: var(--text); }
+        .build-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+        .build-tab[aria-selected="true"] {
+            background: rgba(255, 255, 255, 0.09);
+            color: var(--text);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
         .build-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
         #build-panel.collapsed .build-tabs { display: none; }
         #build-panel .panel[hidden] { display: none !important; }
@@ -344,22 +481,33 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            border: 2px solid rgba(255, 255, 255, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.24);
             color: #fff;
             font-weight: 700;
             font-size: 15px;
             line-height: 1.15;
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-            background: radial-gradient(circle at 30% 28%, #3a5a8a, #1a2a4a);
-            box-shadow: 0 5px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+            background:
+                radial-gradient(circle at 30% 26%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 58%),
+                linear-gradient(158deg, rgba(96, 136, 196, 0.18), rgba(14, 22, 38, 0.20) 72%);
+            backdrop-filter: blur(3px) saturate(150%);
+            -webkit-backdrop-filter: blur(3px) saturate(150%);
+            box-shadow:
+                0 6px 18px rgba(0, 0, 0, 0.28),
+                inset 0 1px 0 rgba(255, 255, 255, 0.22),
+                inset 0 -8px 14px rgba(0, 0, 0, 0.10);
             cursor: grab;
             user-select: none;
             touch-action: none;
-            transition: transform 160ms ease, box-shadow 160ms ease;
+            transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
         }
         .group-card:hover {
             transform: translateY(-1px);
-            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+            filter: brightness(1.12);
+            box-shadow:
+                0 9px 24px rgba(0, 0, 0, 0.36),
+                inset 0 1px 0 rgba(255, 255, 255, 0.30),
+                inset 0 -8px 14px rgba(0, 0, 0, 0.10);
         }
         .group-card:active {
             cursor: grabbing;
@@ -391,15 +539,22 @@
             color: #fff;
             font-weight: 700;
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+            box-shadow:
+                0 6px 20px rgba(0, 0, 0, 0.46),
+                inset 0 1px 0 rgba(255, 255, 255, 0.28),
+                inset 0 -10px 18px rgba(0, 0, 0, 0.12);
             cursor: grab;
             user-select: none;
             touch-action: none;
-            transition: transform 160ms ease, box-shadow 160ms ease;
+            transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
         }
         .atom-card:hover {
             transform: translateY(-1px);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+            filter: brightness(1.12);
+            box-shadow:
+                0 9px 26px rgba(0, 0, 0, 0.50),
+                inset 0 1px 0 rgba(255, 255, 255, 0.34),
+                inset 0 -10px 18px rgba(0, 0, 0, 0.12);
         }
         .atom-card:active {
             cursor: grabbing;
@@ -441,8 +596,10 @@
         .hint {
             font-size: var(--fs-xs);
             color: var(--faint);
-            padding: 8px 4px 2px;
+            padding: 8px 4px 10px;
             line-height: 1.5;
+            text-align: center;
+            font-style: normal;
         }
         .hint i { font-style: normal; }
 
@@ -455,13 +612,27 @@
             flex-direction: column;
             min-width: 0;
             min-height: 0;
-            background: var(--well);
-            border: 1px solid var(--border);
+            /* 半透明井：3D 场景透出，「边框 + 极淡底」只作取景框。
+               ⚠️ 绝不能给 #well 加 backdrop-filter —— 会成为 fixed 后代的包含块，
+               并且 overflow:hidden 会把全窗口 canvas 裁成井大小（2026-12-13 改造关键约束）。 */
+            background-color: rgba(6, 8, 12, 0.12);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.03),
+                0 10px 30px rgba(0, 0, 0, 0.18);
             overflow: hidden;
         }
-        #canvas-host { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
-        #canvas-host > canvas { display: block; }
+        /* 3D 场景铺满全窗口（2026-12-13 玻璃外观）：移出 #well 放在 body 下 #app 之前，
+           面板磨砂后能透出原子轮廓。pointer-events:none 让 #app 的空隙放行到 canvas。 */
+        #canvas-host {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            overflow: hidden;
+        }
+        #canvas-host > canvas { display: block; width: 100%; height: 100%; pointer-events: auto; }
         #canvas-host > div { position: absolute; top: 0; left: 0; pointer-events: none; }
         /* 画布纵深（2026-10-30，用户反馈「画布空间感不强」）：中心极淡提亮 + 四周暗角。
            canvas 不透明，伪元素必须叠在它上面（z-index 1）才可见；低于空状态提示（2）
@@ -478,18 +649,24 @@
         }
 
         #status-bar {
+            position: relative;
+            z-index: 3;
             flex: 0 0 30px;
+            margin-top: auto;   /* canvas-host 已移出 #well：状态条靠 margin 贴井底 */
             display: flex;
             align-items: center;
             gap: 0;
             padding: 0 6px;
-            border-top: 1px solid var(--rule);
-            background: var(--surface);
+            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            background-color: rgba(10, 11, 15, 0.55);
+            backdrop-filter: blur(18px) saturate(150%);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
             font-size: var(--fs-sm);
             color: var(--faint);
             overflow: hidden;
             white-space: nowrap;
         }
+        .stat + .stat { border-left: 1px solid rgba(255, 255, 255, 0.08); }
         .stat {
             display: inline-flex;
             align-items: baseline;
@@ -498,7 +675,6 @@
             height: 16px;
             line-height: 16px;
         }
-        .stat + .stat { border-left: 1px solid var(--rule); }
         .stat:first-child { padding-left: 4px; }
         .stat-val {
             color: var(--text);
@@ -544,7 +720,7 @@
            5. 检查器
            ================================================================ */
         #inspect-panel { min-width: 0; }
-        .ins-sec { padding: 12px; border-bottom: 1px solid var(--rule); }
+        .ins-sec { padding: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
         .ins-sec:last-child { border-bottom: none; }
         .ins-sec-head {
             font-size: var(--fs-xs);
@@ -616,7 +792,7 @@
             -webkit-tap-highlight-color: transparent;
             transition: background 120ms ease, color 120ms ease;
         }
-        .toggle-row:hover { background: var(--active); color: var(--text); }
+        .toggle-row:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
         .toggle-row input[type="checkbox"] {
             position: absolute;
             width: 1px; height: 1px;
@@ -631,8 +807,8 @@
             flex: 0 0 28px;
             border-radius: 8px;
             border: 1px solid var(--control);
-            background: var(--sunken);
-            transition: border-color 120ms ease;
+            background: rgba(8, 9, 11, 0.65);
+            transition: border-color 120ms ease, background 120ms ease;
         }
         .switch::after {
             content: '';
@@ -643,7 +819,7 @@
             background: var(--faint);
             transition: transform 120ms ease, background 120ms ease;
         }
-        .toggle-row input:checked + .switch { border-color: var(--accent); }
+        .toggle-row input:checked + .switch { border-color: rgba(240, 180, 90, 0.75); }
         .toggle-row input:checked + .switch::after { transform: translateX(12px); background: var(--text); }
         .toggle-row.on .toggle-name { color: var(--text); }
         .toggle-row.disabled { opacity: 0.45; }
@@ -653,17 +829,44 @@
             align-items: center;
             gap: 8px;
             margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
             font-size: var(--fs-sm);
             color: var(--faint);
         }
         .select-row select { flex: 1 1 auto; min-width: 0; }
+        /* 磨砂强度滑杆（2026-12-13 玻璃外观）：4–28px，写 --glass-blur，持久化 */
+        .view-range {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 2px;
+            height: 28px;
+            padding: 0 4px;
+            border-radius: var(--r-chip);
+            font-size: var(--fs-md);
+            color: var(--muted);
+            cursor: pointer;
+            user-select: none;
+            transition: background 120ms ease, color 120ms ease;
+        }
+        .view-range:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+        .view-range > span { flex: 1 1 auto; min-width: 0; }
+        .view-range input[type="range"] {
+            flex: 0 0 92px;
+            width: 92px;
+            height: 14px;
+            margin: 0;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
 
         select {
             height: 28px;
             padding: 0 6px;
             border-radius: var(--r-control);
-            border: 1px solid var(--control) !important;
-            background: var(--sunken) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            background: rgba(8, 9, 11, 0.70) !important;
             color: var(--text) !important;
             font-size: var(--fs-sm);
             cursor: pointer;
@@ -679,10 +882,13 @@
             width: min(280px, calc(100vw - 16px));
             display: none;
             padding: 8px 10px 10px;
-            background: var(--surface);
-            border: 1px solid var(--border);
+            background-color: var(--glass-bg-strong);
+            background-image: var(--glass-sheen);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
-            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+            box-shadow: var(--glass-shadow), var(--glass-inset);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
         }
         #view-panel .view-panel-head {
             display: flex;
@@ -691,7 +897,7 @@
             height: 28px;
             margin: -2px 0 4px;
             padding: 0 2px 6px;
-            border-bottom: 1px solid var(--rule);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         }
         #view-panel .view-panel-title {
             font-size: var(--fs-xs);
@@ -713,14 +919,18 @@
             color: var(--faint);
             cursor: pointer;
         }
-        #view-panel .view-panel-close:hover { background: var(--active); color: var(--text); }
+        #view-panel .view-panel-close:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
         #view-panel .toggle-row { height: 28px; }
         #view-panel .select-row {
             margin-top: 8px;
             padding-top: 8px;
-            border-top: 1px solid var(--rule);
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
         }
-        #btn-view-panel[aria-expanded="true"] { background: var(--active); color: var(--text); }
+        #btn-view-panel[aria-expanded="true"] {
+            background: rgba(255, 255, 255, 0.08);
+            border-color: rgba(255, 255, 255, 0.10);
+            color: var(--text);
+        }
 
         /* ================================================================
            6. 生成抽屉（右侧 360px，非模态）
@@ -735,8 +945,12 @@
             z-index: 150;
             display: flex;
             flex-direction: column;
-            background: var(--surface);
-            border-left: 1px solid var(--border);
+            background-color: var(--glass-bg-strong);
+            background-image: var(--glass-sheen);
+            border-left: 1px solid var(--glass-border);
+            box-shadow: var(--glass-shadow);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
             transform: translateX(100%);
             visibility: hidden;
             transition: transform 190ms cubic-bezier(0.2, 0.7, 0.2, 1), visibility 190ms;
@@ -749,7 +963,7 @@
             gap: 8px;
             height: 52px;
             padding: 0 12px 0 16px;
-            border-bottom: 1px solid var(--rule);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         }
         .drawer-title { font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0.01em; }
         .drawer-head .ui-ic { color: var(--faint); }
@@ -765,7 +979,7 @@
             gap: 12px;
         }
         #input-panel-body::-webkit-scrollbar { width: 6px; }
-        #input-panel-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        #input-panel-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 3px; }
 
         .field { display: flex; flex-direction: column; gap: 6px; }
         .field-label {
@@ -1099,8 +1313,11 @@
             max-width: calc(100% - 24px);
             padding: 7px 12px;
             border-radius: var(--r-control);
-            border: 1px solid var(--border);
-            background: var(--raised);
+            border: 1px solid var(--glass-border);
+            background-color: rgba(23, 24, 28, 0.72);
+            backdrop-filter: blur(12px) saturate(140%);
+            -webkit-backdrop-filter: blur(12px) saturate(140%);
+            box-shadow: var(--glass-shadow);
             color: var(--text);
             font-size: var(--fs-sm);
             pointer-events: none;
@@ -1131,7 +1348,7 @@
             user-select: none;
             transition: background 120ms ease, color 120ms ease;
         }
-        #mode-badge:hover { background: var(--active); color: var(--muted); }
+        #mode-badge:hover { background: rgba(255, 255, 255, 0.06); color: var(--muted); }
         #mode-badge .mode-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; }
 
         /* ================================================================
@@ -1154,9 +1371,13 @@
             overflow-y: auto;
             position: relative;
             padding: 24px 28px 28px;
-            background: var(--surface);
-            border: 1px solid var(--border);
+            background-color: var(--glass-bg-strong);
+            background-image: var(--glass-sheen);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
+            box-shadow: var(--glass-shadow), var(--glass-inset);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
             color: var(--muted);
         }
         #help-card h2 { margin: 0 0 4px; font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
@@ -1172,7 +1393,7 @@
             gap: 6px;
         }
         #help-card table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-        #help-card td { padding: 5px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+        #help-card td { padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); vertical-align: top; }
         #help-card tr:last-child td { border-bottom: none; }
         #help-card td:first-child {
             width: 42%;
@@ -1196,7 +1417,7 @@
             color: var(--faint);
             cursor: pointer;
         }
-        #help-close:hover { background: var(--active); color: var(--text); }
+        #help-close:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
 
         #candidate-panel {
             position: fixed;
@@ -1841,8 +2062,10 @@
             align-items: stretch;
             gap: 4px;
             padding: 4px 8px 6px;
-            background: var(--ground);
-            border-top: 1px solid var(--rule);
+            background-color: rgba(10, 11, 15, 0.60);
+            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            backdrop-filter: blur(18px) saturate(150%);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
         }
         .mb-btn {
             flex: 1 1 0;
@@ -1921,7 +2144,7 @@
             #build-panel.sheet-hiding, #inspect-panel.sheet-hiding { visibility: visible; }
             #build-panel { gap: 0; }
             #build-panel > .panel { border-radius: 0; border: none; }
-            #build-panel > .panel:first-child { border-radius: var(--r-card) var(--r-card) 0 0; border-bottom: 1px solid var(--rule); }
+            #build-panel > .panel:first-child { border-radius: var(--r-card) var(--r-card) 0 0; border-bottom: 1px solid var(--glass-border); }
             #build-panel > .panel:last-child { border-radius: 0 0 var(--r-card) var(--r-card); }
             #group-sidebar { min-height: 0; flex: 0 0 auto; }
             #sidebar { flex: 0 0 auto; }
@@ -1974,7 +2197,7 @@
                 bottom: 58px;
                 width: auto;
                 max-height: calc(100vh - var(--topbar-h) - 58px - 16px);
-                border: 1px solid var(--border);
+                border: 1px solid var(--glass-border);
                 border-radius: var(--r-card);
                 transform: translateY(calc(100% + 72px));
                 transition: transform 190ms cubic-bezier(0.2, 0.7, 0.2, 1), visibility 190ms;
@@ -2054,6 +2277,19 @@
     </script>
 </head>
 <body>
+<!-- ============================ 背景（玻璃衬底） ============================ -->
+<div id="backdrop" aria-hidden="true">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+    <div class="blob b4"></div>
+    <div class="blob b5"></div>
+    <div class="blob b6"></div>
+</div>
+
+<!-- 3D 场景：全窗口背景层（位于玻璃 UI 之下，面板磨砂后可透出原子轮廓） -->
+<div id="canvas-host"></div>
+
 <div id="app">
     <!-- ============================ 顶栏（44px） ============================ -->
     <header id="topbar">
@@ -2121,6 +2357,10 @@
                 <option value="toon">卡通扁平</option>
             </select>
         </div>
+        <label class="view-range" title="毛玻璃磨砂强度（4–28px）">
+            <span>磨砂强度</span>
+            <input type="range" id="blur-range" min="4" max="28" step="1" value="12" aria-label="磨砂强度">
+        </label>
     </div>
 
     <!-- ============================ 三栏工作台 ============================ -->
@@ -2177,7 +2417,6 @@
 
         <!-- 中：画布井 + 状态条 -->
         <main id="well" aria-label="三维画布">
-            <div id="canvas-host"></div>
             <div id="canvas-empty" aria-hidden="true">
                 <span class="ce-icon ui-ic" data-icon="atom" data-size="30"></span>
                 <div class="ce-title">画布为空</div>
@@ -2908,14 +3147,10 @@
         // 捕获模块初始化错误，方便自动化诊断
         try {
         // --- 初始化场景 ---
-        // 全局背景色常量（2026-08 用户要求集中管理）：body / scene.background
-        // 两处共用，改这一处即可整体换色。CSS 里 body 的 #000 只是
-        // 加载瞬间的兜底色（模块脚本执行后被下面一行覆盖）。当前 #080a0d =
-        // 极深近黑（用户提供的色块目测近似值）。
-        const SCENE_BG_COLOR = 0x080a0d;
-        document.body.style.background = '#' + SCENE_BG_COLOR.toString(16).padStart(6, '0');
+        // 2026-12-13 玻璃外观：3D 场景不再是「井」里的不透明画面，而是铺满全窗口的
+        // 透明背景层，垫在 #backdrop 的深色渐变/光斑之上、玻璃面板之下（面板磨砂后可
+        // 透出原子轮廓）。因此不再设置 scene.background，也不再覆盖 body 背景。
         const scene = new THREE.Scene();
-            scene.background = new THREE.Color(SCENE_BG_COLOR);
 
         const ambientLight = new THREE.AmbientLight(0x404060);
         scene.add(ambientLight);
@@ -2951,9 +3186,12 @@
         const AUTOMATION_LOW_FX = (typeof navigator !== 'undefined' && navigator.webdriver === true
             && !/[?&]hifx=1(?:&|$)/.test(location.search));
         const renderer = new THREE.WebGLRenderer({
+            alpha: true,
             antialias: !AUTOMATION_LOW_FX,
             powerPreference: AUTOMATION_LOW_FX ? 'low-power' : 'default'
         });
+        // 透明清屏：WebGL 画布透出 #backdrop 渐变与光斑（玻璃面板的衬底）
+        renderer.setClearColor(0x000000, 0);
         renderer.setSize(_vs0.w, _vs0.h);
         renderer.setPixelRatio(AUTOMATION_LOW_FX ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
         (canvasHost || document.body).appendChild(renderer.domElement);
@@ -6701,6 +6939,12 @@ isOptimizing = false;
             const material = new THREE.MeshPhongMaterial({ color: 0xffaa44, transparent: true, opacity: 0.35, side: THREE.BackSide });
             const glow = new THREE.Mesh(geometry, material);
             glow.isGlowSphere = true;
+            // 选中光晕不参与拾取（2026-12-14）：Raycaster.intersectObjects 默认递归，
+            // 光晕球半径是原子的 1.15 倍且挂在原子 mesh 下——指针落在原子轮廓外 1px 时
+            // 射线会先命中邻近原子的光晕球（userData 为空的 Object3D、局部坐标 0,0,0），
+            // 选中态变成「无 id 的假原子」。尤其密集的蛋白质分子上会随机复现（测试脚本
+            // project 出浮点坐标、浏览器实际派发取整后的坐标，常差 1px）。
+            glow.raycast = () => {};
             return glow;
         }
 
@@ -8334,6 +8578,43 @@ isOptimizing = false;
             const reposition = () => { if (isViewPanelOpen()) positionViewPanel(); };
             window.addEventListener('resize', reposition);
             if (window.visualViewport) window.visualViewport.addEventListener('resize', reposition);
+        })();
+        /* 磨砂强度滑杆（2026-12-13 玻璃外观）：范围 4–28px，写 --glass-blur，
+           持久化到 localStorage.GLASS_BLUR；调试入口 window.__glassBlur。 */
+        (function initGlassBlur() {
+            const range = document.getElementById('blur-range');
+            const root = document.documentElement;
+            const MIN = 4, MAX = 28, DEF = 12;
+            const clamp = (v) => {
+                const n = Math.round(parseFloat(v));
+                return Math.max(MIN, Math.min(MAX, isFinite(n) ? n : DEF));
+            };
+            const apply = (v) => {
+                const px = clamp(v);
+                root.style.setProperty('--glass-blur', px + 'px');
+                if (range) range.value = String(px);
+                return px;
+            };
+            let initial = DEF;
+            try {
+                const saved = localStorage.getItem('GLASS_BLUR');
+                if (saved !== null && saved !== '') initial = clamp(saved);
+            } catch (e) {}
+            apply(initial);
+            if (range) {
+                range.addEventListener('input', () => {
+                    const px = apply(range.value);
+                    try { localStorage.setItem('GLASS_BLUR', String(px)); } catch (e) {}
+                });
+            }
+            window.__glassBlur = {
+                get: () => clamp(getComputedStyle(root).getPropertyValue('--glass-blur')),
+                set: (v) => apply(v),
+                state: () => ({
+                    px: clamp(getComputedStyle(root).getPropertyValue('--glass-blur')),
+                    range: range ? Number(range.value) : null
+                })
+            };
         })();
         window.__viewPanel = {
             open: () => setViewPanelOpen(true),
@@ -17748,8 +18029,15 @@ if (smilesInput) smilesInput.value = smilesToUse;
         // 其中 referencePoint 已被 copy 成 camera.position → 得到 camera.position × 11，
         // 原子被丢到相机背后（投影到视口中心但不可见、不可点选）。
         // 现改为：画布外时用画布中心射线取参考点；仍无交点才用「相机前方 10 单位」。
+        // 玻璃外观（2026-12-14）：3D 画布改为全窗口固定层，canvas 的 getBoundingClientRect()
+        // 覆盖整个视口——从左侧构建台卡片（x≈44）按下时坐标已「在画布矩形内」，
+        // 直接 getNormalizedMouse 会得到一条穿过左上角的射线，参考点落到分子远侧
+        // （实测碳原子落在 -9.5,-8.2,-15.2）。因此必须按 elementFromPoint 判断
+        // 指针真实落点：落在 UI（卡片/顶栏/面板）上时一律回到画布中心射线。
         function _dragReferencePoint(clientX, clientY) {
-            let ndc = getNormalizedMouse(clientX, clientY);
+            const hitEl = document.elementFromPoint(clientX, clientY);
+            const onCanvas = !hitEl || hitEl === canvas || hitEl === labelRenderer.domElement;
+            let ndc = onCanvas ? getNormalizedMouse(clientX, clientY) : null;
             if (!ndc) {
                 const r = canvas.getBoundingClientRect();
                 ndc = getNormalizedMouse(r.left + r.width / 2, r.top + r.height / 2);

@@ -52,6 +52,25 @@ class AssertionCollector {
         const r = el.getBoundingClientRect();
         return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.x), y: Math.round(r.y) };
     }, id);
+    // 玻璃外观（2026-12-14）：backdrop-filter 让合成/样式提交在 headless 软件光栅下明显延后，
+    // CSS 过渡/WAAPI 可能晚 600ms–1.5s 才真正跑完。所有「过渡结束」断言改为轮询目标状态，
+    // 不再用固定 waitForTimeout（否则读到动画第一帧就误判失败）。
+    const waitStyle = (id, src, timeout = 15000) => page.waitForFunction(({ eid, src }) => {
+        const el = document.getElementById(eid);
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const s = {
+            display: cs.display, visibility: cs.visibility, opacity: cs.opacity,
+            transform: cs.transform, pointerEvents: cs.pointerEvents,
+            anims: el.getAnimations().length,
+            open: el.classList.contains('open'), collapsed: el.classList.contains('collapsed'),
+            sheetOpen: el.classList.contains('sheet-open'),
+            width: Math.round(r.width), x: Math.round(r.x), y: Math.round(r.y), bottom: Math.round(r.bottom)
+        };
+        // eslint-disable-next-line no-new-func
+        return (new Function('s', 'return (' + src + ');'))(s);
+    }, { eid: id, src }, { timeout });
 
     try {
         await page.goto(PAGE_URL, { waitUntil: 'networkidle', timeout: 60000 });
@@ -61,7 +80,7 @@ class AssertionCollector {
             null, { timeout: 30000 });
         await page.waitForTimeout(600);
         await page.evaluate(() => window.__setInputPanelOpen(false));
-        await page.waitForTimeout(260);
+        await waitStyle('input-panel', 's.visibility === "hidden"');
         const IN = await page.evaluate(() => window.__ddAnim.inMs);
         const OUT = await page.evaluate(() => window.__ddAnim.outMs);
 
@@ -70,7 +89,7 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             await page.click('#btn-open-input');
             const a = await snap('input-panel');
-            await page.waitForTimeout(IN + 160);
+            await waitStyle('input-panel', 's.visibility === "visible" && (s.transform === "none" || s.transform === "matrix(1, 0, 0, 1, 0, 0)") && s.width === 360');
             const b = await snap('input-panel');
             const rb = await rectOf('input-panel');
             ac.ok(a.open === true, `打开瞬间 .open 已置位（${a.cls}）`);
@@ -87,7 +106,7 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             await page.click('#input-panel-toggle');
             const a = await snap('input-panel');
-            await page.waitForTimeout(OUT + 160);
+            await waitStyle('input-panel', 's.visibility === "hidden" && /matrix\\(1, 0, 0, 1, 360, 0\\)/.test(s.transform)');
             const b = await snap('input-panel');
             ac.ok(a.open === false, `关闭瞬间 .open 已移除（${a.cls}）`);
             ac.ok(a.anims >= 1, `关闭瞬间有运行中的过渡（${a.anims}）`);
@@ -107,14 +126,14 @@ class AssertionCollector {
                 collapsed: document.getElementById('build-panel').classList.contains('collapsed'),
                 bodyDisplay: getComputedStyle(document.getElementById('group-sidebar').querySelector('.panel-body')).display
             }));
-            await page.waitForTimeout(360);
+            await waitStyle('build-panel', 's.collapsed === true && s.width === 44');
             const b = await rectOf('build-panel');
             const caret = await page.evaluate(() => {
                 const svg = document.querySelector('#group-sidebar .panel-caret svg[data-icon]');
                 return svg ? svg.dataset.icon : null;
             });
             await page.click('#group-sidebar-toggle');
-            await page.waitForTimeout(360);
+            await waitStyle('build-panel', 's.collapsed === false && s.width === 152');
             const c = await rectOf('build-panel');
             ac.ok(a.collapsed === true, `收起瞬间 .collapsed 已置位`);
             ac.ok(a.anims >= 1, `收起瞬间 shell 有列宽过渡（${a.anims}）`);
@@ -130,7 +149,7 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             await page.evaluate(() => window.__showFormulaKeypad());
             const a = await snap('formula-keypad');
-            await page.waitForTimeout(IN + 140);
+            await waitStyle('formula-keypad', 's.display === "block" && s.opacity === "1"');
             const b = await snap('formula-keypad');
             await page.evaluate(() => window.__hideFormulaKeypad());
             const c = await snap('formula-keypad');
@@ -148,11 +167,11 @@ class AssertionCollector {
                 { cid: 8254, name: 'dimethyl ether', formula: 'C2H6O', smiles: 'COC', cond: 'CH₃OCH₃' }
             ]));
             const a = await snap('isomer-panel');
-            await page.waitForTimeout(IN + 160);
+            await waitStyle('isomer-panel', 's.display === "flex" && s.opacity === "1"');
             const b = await snap('isomer-panel');
             await page.evaluate(() => window.__hideIsomerPanel());
             const c = await snap('isomer-panel');
-            await page.waitForTimeout(OUT + 160);
+            await waitStyle('isomer-panel', 's.display === "none"');
             const d = await snap('isomer-panel');
             ac.ok(a.display === 'flex' && a.anims >= 1, `显示瞬间 flex + 动画（${a.display}/${a.anims}）`);
             ac.ok(b.display === 'flex' && b.opacity === '1', `淡入完成（${b.display}/${b.opacity}）`);
@@ -168,11 +187,11 @@ class AssertionCollector {
             await page.evaluate(() => window.__openSkeletalLightbox({ cid: 702, name: 'ethanol', formula: 'C2H6O', smiles: 'CCO', cond: 'CH₃CH₂OH' }));
             const a = await snap('skeletal-lightbox');
             const ac2 = await snap('skeletal-lightbox-card');
-            await page.waitForTimeout(IN + 160);
+            await waitStyle('skeletal-lightbox', 's.display === "flex" && s.opacity === "1"');
             const b = await snap('skeletal-lightbox');
             await page.evaluate(() => window.__hideSkeletalLightbox());
             const c = await snap('skeletal-lightbox');
-            await page.waitForTimeout(OUT + 160);
+            await waitStyle('skeletal-lightbox', 's.display === "none"');
             const d = await snap('skeletal-lightbox');
             ac.ok(a.display === 'flex' && a.anims >= 1, `打开瞬间 flex + 动画（${a.display}/${a.anims}）`);
             ac.ok(ac2.anims >= 1, `卡片同时播放动画（${ac2.anims}）`);
@@ -187,11 +206,11 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             await page.click('#btn-help');
             const a = await snap('help-overlay');
-            await page.waitForTimeout(IN + 160);
+            await waitStyle('help-overlay', 's.display === "flex" && s.opacity === "1"');
             const b = await snap('help-overlay');
             await page.click('#help-close');
             const c = await snap('help-overlay');
-            await page.waitForTimeout(OUT + 160);
+            await waitStyle('help-overlay', 's.display === "none"');
             const d = await snap('help-overlay');
             ac.ok(a.display === 'flex' && a.anims >= 1, `打开瞬间 flex + 动画（${a.display}/${a.anims}）`);
             ac.ok(b.display === 'flex' && b.opacity === '1', `淡入完成（${b.display}/${b.opacity}）`);
@@ -205,14 +224,14 @@ class AssertionCollector {
             const ac = new AssertionCollector();
             await page.evaluate(() => window.__ddAnim.bondMenu.show());
             const a = await snap('bond-type-menu');
-            await page.waitForTimeout(IN + 160);
+            await waitStyle('bond-type-menu', 's.display === "flex" && s.transform !== "none" && s.opacity === "1"');
             const b = await page.evaluate(() => {
                 const m = document.getElementById('bond-type-menu');
                 return { display: getComputedStyle(m).display, tf: getComputedStyle(m).transform };
             });
             await page.evaluate(() => window.__ddAnim.bondMenu.hide());
             const c = await snap('bond-type-menu');
-            await page.waitForTimeout(OUT + 160);
+            await waitStyle('bond-type-menu', 's.display === "none"');
             const d = await snap('bond-type-menu');
             ac.ok(a.display === 'flex' && a.anims >= 1, `显示瞬间 flex + 动画（${a.display}/${a.anims}）`);
             ac.ok(b.display === 'flex' && b.tf !== 'none', `动画结束后保留居中 transform（${b.tf}）`);
@@ -236,7 +255,7 @@ class AssertionCollector {
                 real = { ok: r.display === 'flex' && r.anims >= 1, detail: `${r.display}/${r.anims}` };
                 await page.keyboard.press('Escape');
                 await page.mouse.click(20, 700);
-                await page.waitForTimeout(OUT + 120);
+                await waitStyle('bond-type-menu', 's.display === "none"');
             }
             ac.ok(real.ok, `真实点击键弹出菜单并播放动画（${real.detail}）`);
             step('A8 键菜单淡入/淡出 + 真实点击', ac);
@@ -251,18 +270,18 @@ class AssertionCollector {
                 window.__setInputPanelOpen(false);
                 window.__setInputPanelOpen(true);
             });
-            await page.waitForTimeout(OUT + IN + 260);
+            await waitStyle('input-panel', 's.open === true && s.visibility === "visible" && (s.transform === "none" || s.transform === "matrix(1, 0, 0, 1, 0, 0)")');
             const i = await snap('input-panel');
             ac.ok(i.open === true && i.visibility === 'visible'
                 && (i.transform === 'matrix(1, 0, 0, 1, 0, 0)' || i.transform === 'none'),
                 `抽屉连点后仍展开（${i.cls} / ${i.visibility} / ${i.transform}）`);
             await page.evaluate(() => window.__setInputPanelOpen(false));
-            await page.waitForTimeout(OUT + 140);
+            await waitStyle('input-panel', 's.visibility === "hidden"');
 
             // 构建台：收起 → 立刻展开
             await page.click('#group-sidebar-toggle');
             await page.click('#group-sidebar-toggle');
-            await page.waitForTimeout(420);
+            await waitStyle('build-panel', 's.collapsed === false && s.width === 152');
             const b = await snap('build-panel');
             const br = await rectOf('build-panel');
             ac.ok(b.collapsed === false && br.w === 152, `面板连点后仍展开（collapsed=${b.collapsed} w=${br.w}）`);
@@ -303,7 +322,7 @@ class AssertionCollector {
                 open: document.getElementById('build-panel').classList.contains('sheet-open'),
                 vis: getComputedStyle(document.getElementById('build-panel')).visibility
             }));
-            await page.waitForTimeout(360);
+            await waitStyle('build-panel', 's.sheetOpen === true && s.visibility === "visible" && (s.transform === "none" || s.transform === "matrix(1, 0, 0, 1, 0, 0)")');
             const b = await page.evaluate(() => {
                 const p = document.getElementById('build-panel');
                 const cs = getComputedStyle(p);
@@ -311,7 +330,7 @@ class AssertionCollector {
                 return { tf: cs.transform, vis: cs.visibility, y: Math.round(r.y), b: Math.round(r.bottom) };
             });
             await page.click('#mb-build');
-            await page.waitForTimeout(360);
+            await waitStyle('build-panel', 's.sheetOpen === false && s.visibility === "hidden" && s.transform !== "none"');
             const c = await page.evaluate(() => {
                 const p = document.getElementById('build-panel');
                 const cs = getComputedStyle(p);

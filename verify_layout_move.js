@@ -64,9 +64,10 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
                 && g.build.x === 8 && g.inspect.r === 1432
                 && g.well.x === g.build.r + 12 && g.inspect.x === g.well.r + 12 && g.well.w === 1024
                 && g.gap === '12px' && g.pad === '12px 8px 8px 8px'
-                && g.bar.b === g.well.b - 1 && g.canvasHost.h === g.well.h - 32
+                && g.bar.b === g.well.b - 1
+                && g.canvasHost.x === 0 && g.canvasHost.y === 0 && g.canvasHost.w === 1440 && g.canvasHost.h === 900
                 && g.mobilebarDisplay === 'none' && g.overflowX === 0,
-                { topbar: g.topbar, build: g.build, well: g.well, inspect: g.inspect, pad: g.pad, gap: g.gap });
+                { topbar: g.topbar, build: g.build, well: g.well, inspect: g.inspect, canvasHost: g.canvasHost, pad: g.pad, gap: g.gap });
             await page.screenshot({ path: SHOT + 'layout_1440.png' });
             await ctx.close();
         }
@@ -111,7 +112,9 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             const { page, ctx } = await measure(700, 900);
             const g0 = await geom(page);
             await page.click('#group-sidebar-toggle');
-            await page.waitForTimeout(450);
+            // 玻璃面板下 grid-template-columns 过渡在软件光栅环境会明显延迟
+            await page.waitForFunction(() => document.getElementById('build-panel').getBoundingClientRect().width >= 150, null, { timeout: 15000 });
+            await page.waitForTimeout(100);
             const g1 = await geom(page);
             step('L5 700×900：默认双轨；展开构建台（152）自动收起检查器（44），画布不被挤破',
                 g0.build.w === 44 && g0.inspect.w === 44
@@ -144,7 +147,14 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             const g = await geom(page);
             const btns = await page.evaluate(() => [...document.querySelectorAll('#mobilebar .mb-btn')].map(b => ({ id: b.id, text: b.innerText.trim(), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height) })));
             await page.click('#mb-build');
-            await page.waitForTimeout(500);
+            await page.waitForFunction(() => {
+                const p = document.getElementById('build-panel');
+                return p.classList.contains('sheet-open')
+                    && getComputedStyle(p).visibility === 'visible'
+                    && p.getBoundingClientRect().bottom <= innerHeight - 50
+                    && p.getBoundingClientRect().y > 100;
+            }, null, { timeout: 15000 });
+            await page.waitForTimeout(100);
             const sheet = await page.evaluate(() => {
                 const p = document.getElementById('build-panel');
                 const r = p.getBoundingClientRect();
@@ -152,7 +162,13 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
             });
             await page.screenshot({ path: SHOT + 'layout_390_sheet.png' });
             await page.click('#mb-generate');
-            await page.waitForTimeout(500);
+            await page.waitForFunction(() => {
+                const d = document.getElementById('input-panel');
+                const r = d.getBoundingClientRect();
+                return d.classList.contains('open') && getComputedStyle(d).visibility === 'visible'
+                    && Math.round(r.x) === 8;
+            }, null, { timeout: 15000 });
+            await page.waitForTimeout(100);
             const drawer = await page.evaluate(() => {
                 const d = document.getElementById('input-panel');
                 const r = d.getBoundingClientRect();

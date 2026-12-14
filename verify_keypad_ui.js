@@ -258,11 +258,23 @@ class AssertionCollector {
 
         // ---------- K9 拖动标题栏移动键盘（2026-10-30） ----------
         {
+            // 玻璃外观（2026-12-14）：backdrop-filter 让合成/样式提交在软件光栅下明显延后，
+            // ddFadeShow 的 WAAPI 弹出动画可能长时间停在第一帧（scale(.96) → 外接矩形
+            // 左移 ~5px）。等实际 transform 归位、宽度回到 240 再测量，否则会读到位移中的
+            // 假位置（K9 曾因此：拖动后 1162 但重新弹出读到 1167、reset 也偏 5px）。
+            const waitKeypadSettled = async () => {
+                await page.waitForFunction(() => {
+                    const kp = document.getElementById('formula-keypad');
+                    if (!kp || kp.style.display === 'none') return true;
+                    const cs = getComputedStyle(kp);
+                    return cs.transform === 'none' && Math.round(kp.getBoundingClientRect().width) >= 239;
+                }, null, { timeout: 10000 });
+            };
             await page.waitForTimeout(250);
             await page.evaluate(() => window.__formulaKeypad.resetPosition());
             await page.fill('#formula-input', '');
             await page.click('#formula-input');
-            await page.waitForTimeout(200);
+            await waitKeypadSettled();
             const before = await page.evaluate(() => {
                 const kp = document.getElementById('formula-keypad');
                 const r = kp.getBoundingClientRect();
@@ -302,12 +314,14 @@ class AssertionCollector {
             });
             await page.click('#formula-keypad-close');
             await page.click('#formula-input');
-            await page.waitForTimeout(150);
+            // 弹出动画 scale(.96)→1 期间外接矩形左缘会偏 ~5px；等动画真正归位再读位置
+            await waitKeypadSettled();
             const reopen = await page.evaluate(() => {
                 const r = document.getElementById('formula-keypad').getBoundingClientRect();
                 return { left: r.left, top: r.top };
             });
             await page.evaluate(() => window.__formulaKeypad.resetPosition());
+            await waitKeypadSettled();
             const reset = await page.evaluate(() => {
                 const kp = document.getElementById('formula-keypad').getBoundingClientRect();
                 const inp = document.getElementById('formula-input').getBoundingClientRect();

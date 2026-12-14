@@ -104,16 +104,21 @@ const readStats = () => {
   await page.waitForTimeout(600);
   const target = await page.evaluate(({ cx, cy }) => {
     const atoms = window.__diag.atomPositions();
-    let best = null, bestD = 1e9;
+    // 注意：浏览器派发的鼠标事件 clientX/Y 是整数像素，而 project() 返回浮点坐标。
+    // 必须按取整后的坐标复验拾取（否则可能差 1px 命中邻近原子/光晕），并保证
+    // 该像素上 App 的射线拾取确实命中同一原子（不被前面的键/原子抢走）。
+    const cands = [];
     for (const a of atoms) {
       const s = window.__dragMode.project(a.x, a.y, a.z);
-      const d = Math.hypot(s.x - cx, s.y - cy);
-      if (d > 220 || d >= bestD) continue;
-      const hit = window.__dragMode.pickAt(s.x, s.y);
+      const sx = Math.round(s.x), sy = Math.round(s.y);
+      const d = Math.hypot(sx - cx, sy - cy);
+      if (d > 220) continue;
+      const hit = window.__dragMode.pickAt(sx, sy);
       if (!hit || hit.kind !== 'atom' || hit.id !== a.id) continue;
-      bestD = d; best = { id: a.id, p: a, s };
+      cands.push({ id: a.id, p: a, s: { x: sx, y: sy }, d });
     }
-    return best;
+    cands.sort((u, v) => u.d - v.d);
+    return cands[0] || null;
   }, { cx, cy });
   let movedBy = null, selAfterClick = null, onCanvas = false;
   if (target) {
