@@ -50,14 +50,24 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
                 return el && !el.classList.contains('open') && getComputedStyle(el).visibility === 'hidden';
             }, null, { timeout: 5000 });
         };
+        // 毛玻璃（backdrop-filter）在 headless 软件光栅下会把 CSS 过渡推迟到 0.6-1.5s，
+        // 固定 sleep 不可靠 —— 一律轮询真实状态（class + computed visibility）。
+        const waitDrawerOpen = () => page.waitForFunction(() => {
+            const el = document.getElementById('input-panel');
+            return el && el.classList.contains('open') && getComputedStyle(el).visibility === 'visible';
+        }, null, { timeout: 8000 });
+        const waitDrawerClosed = () => page.waitForFunction(() => {
+            const el = document.getElementById('input-panel');
+            return el && !el.classList.contains('open') && getComputedStyle(el).visibility === 'hidden';
+        }, null, { timeout: 8000 });
 
         // 归零：关闭抽屉（webdriver 环境抽屉默认展开）
         await page.evaluate(() => window.__setInputPanelOpen(false));
-        await page.waitForTimeout(260);
+        await waitDrawerClosed();
 
         // D1 生成抽屉：打开 → 点画布 → 自动收起
         await page.click('#btn-open-input');
-        await page.waitForTimeout(260);
+        await waitDrawerOpen();
         const d1a = await state();
         await clickCanvas();
         const d1b = await state();
@@ -67,7 +77,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // D2 抽屉内部点击不收起（点在内容区留白处）
         await page.evaluate(() => window.__setInputPanelOpen(true));
-        await page.waitForTimeout(240);
+        await waitDrawerOpen();
         await page.click('#input-panel-body', { position: { x: 4, y: 4 } });
         await page.waitForTimeout(260);
         const d2 = await state();
@@ -75,10 +85,10 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // D3 顶栏「生成…」按钮是开关本身：不被 mousedown 自动收起拦截
         await page.click('#btn-open-input');       // 关闭
-        await page.waitForTimeout(260);
+        await waitDrawerClosed();
         const d3a = await state();
         await page.click('#btn-open-input');       // 再打开
-        await page.waitForTimeout(260);
+        await waitDrawerOpen();
         const d3b = await state();
         step('D3 顶栏「生成…」开关不被自动收起拦截（开→关→开）',
             !d3a.inputOpen && d3b.inputOpen && d3b.inputVis === 'visible',
@@ -96,7 +106,7 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // D5 小键盘联动：抽屉内点名称输入框 → 小键盘收起、抽屉保持
         await page.evaluate(() => window.__setInputPanelOpen(true));
-        await page.waitForTimeout(240);
+        await waitDrawerOpen();
         await page.fill('#formula-input', '');
         await page.click('#formula-input');
         await page.waitForTimeout(240);
@@ -138,12 +148,12 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
         await page.setViewportSize({ width: 390, height: 844 });
         await page.waitForTimeout(400);
         await page.evaluate(() => window.__setInputPanelOpen(false));
-        await page.waitForTimeout(260);
+        await waitDrawerClosed();
         await page.click('#mb-generate');
-        await page.waitForTimeout(300);
+        await waitDrawerOpen();
         const d8a = await state();
         await page.mouse.click(200, 260);
-        await page.waitForTimeout(300);
+        await waitDrawerClosed();
         const d8b = await state();
         const mbActive = await page.evaluate(() => [...document.querySelectorAll('#mobilebar .mb-btn')].map(b => ({ id: b.id, active: b.classList.contains('active') })));
         step('D8 390 手机：底部栏「生成」打开抽屉、点画布收起（无 sheet 残留高亮）',
@@ -178,12 +188,13 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
 
         // D10 面板折叠状态不被点画布影响
         await page.evaluate(() => window.__panels.set('build', true));
-        await page.waitForTimeout(340);
+        // 折叠是 grid-template-columns 180ms 过渡，等待宽度真正落到 44px（毛玻璃下过渡会被推迟）
+        await page.waitForFunction(() => window.__panels.state().buildWidth === 44, null, { timeout: 8000 });
         const d10a = await state();
         await clickCanvas();
         const d10b = await state();
         await page.evaluate(() => window.__panels.set('build', false));
-        await page.waitForTimeout(340);
+        await page.waitForFunction(() => window.__panels.state().buildWidth === 152, null, { timeout: 8000 });
         step('D10 构建台收起状态点画布后保持不变（44px 轨道不被意外展开）',
             d10a.panels.build && d10a.panels.buildWidth === 44
             && d10b.panels.build && d10b.panels.buildWidth === 44,
@@ -206,3 +217,4 @@ async function ensureServer() { if (await waitPort(1000)) return null; for (cons
     require('fs').writeFileSync('verify_dropdown_autoclose.json', JSON.stringify(report, null, 1));
     process.exit(report.failed ? 1 : 0);
 })();
+

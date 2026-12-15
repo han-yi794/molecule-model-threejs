@@ -250,7 +250,9 @@ const { chromium } = require('playwright');
         q11a === true && q11.running === false && q11.cancelText === '取消'
         && q11.startText === '开始检索' && q11.startDisabled === false && q11.visible === true, q11);
     await page.click('#isomer-pre-cancel');
-    await page.waitForTimeout(300);
+    // 毛玻璃 backdrop-filter 在 headless 软件光栅下会延迟收起动画（可达 1.5s），
+    // 断言「已收起」前必须等动画收尾（见 AGENTS「浮层开合动画」测试规矩）。
+    await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 8000 });
     const q12 = await page.evaluate(() => !window.__isomerPresearch.visible());
     ok('Q12 非检索状态下「取消」关闭面板', q12 === true, { closed: q12 });
 
@@ -316,12 +318,20 @@ const { chromium } = require('playwright');
         r1.pre === false && r1.rows === 2 && r1.note === 'none'
         && r1.title.indexOf('2 个') >= 0 && r1.hasEthanol === true, r1);
     await page.evaluate(() => document.getElementById('isomer-panel-close').click());
-    await page.waitForTimeout(300);
+    // 毛玻璃下淡出可能被延迟，等动画收尾再做下一步（否则面板仍是 display:flex，
+    // 下面等「面板可见」会立刻命中上一个分子式的旧内容）
+    await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 8000 });
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('isomer-panel')).display === 'none', null, { timeout: 8000 });
 
     await page.evaluate(() => window.__setInputPanelOpen(true));
     await page.fill('#formula-input', 'C6H6');
     await page.press('#formula-input', 'Enter');
-    await page.waitForFunction(() => window.__isomerPresearch.visible() || getComputedStyle(document.getElementById('isomer-panel')).display !== 'none', null, { timeout: 90000 });
+    await page.waitForFunction(() => {
+        const t = document.getElementById('isomer-panel-title').textContent || '';
+        const fresh = t.indexOf('C₆H₆') >= 0 || t.indexOf('C6H6') >= 0;
+        return window.__isomerPresearch.visible()
+            || (getComputedStyle(document.getElementById('isomer-panel')).display !== 'none' && fresh);
+    }, null, { timeout: 90000 });
     const r2 = await page.evaluate(() => ({
         pre: window.__isomerPresearch.visible(),
         isomerOpen: getComputedStyle(document.getElementById('isomer-panel')).display !== 'none',

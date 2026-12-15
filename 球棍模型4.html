@@ -76,6 +76,11 @@
             --topbar-shadow:   0 8px 26px rgba(0, 0, 0, 0.20);
             --glass-blur: 12px;
             --panel-filter: blur(var(--glass-blur)) saturate(150%);
+
+            /* 更深一档的毛玻璃（2026-12-15）：分子式/SMILES 小键盘与异构体筛选弹窗。
+               比 --glass-bg-strong 更黑更实，密集控件与文字仍保持可读。 */
+            --glass-bg-deep:      rgba(5, 6, 9, 0.78);
+            --glass-bg-deep-soft: rgba(0, 0, 0, 0.34);
         }
 
         * { box-sizing: border-box; }
@@ -1117,11 +1122,15 @@
             max-height: calc(100vh - 16px);
             overflow-y: auto;
             overscroll-behavior: contain;
-            background: var(--raised);
-            border: 1px solid var(--border);
+            /* 毛玻璃（2026-12-15）：深一档淡黑色 + 磨砂，透出背后的画布/弹窗 */
+            background-color: var(--glass-bg-deep);
+            background-image: var(--glass-sheen);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
             padding: 10px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            box-shadow: var(--glass-shadow), var(--glass-inset);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
             display: none;
         }
         /* 标题栏 = 拖动把手（2026-10-30）：cursor/touch-action 提示可拖，避开关闭按钮 */
@@ -1164,15 +1173,15 @@
             text-align: center;
             cursor: pointer;
             border-radius: var(--r-chip);
-            border: 1px solid var(--rule);
+            border: 1px solid rgba(255, 255, 255, 0.10);
             font-size: var(--fs-md);
             color: var(--text);
-            background: var(--active);
+            background: rgba(255, 255, 255, 0.065);
             user-select: none;
             transition: background 120ms ease, border-color 120ms ease;
         }
-        .fkp-key:hover { background: #26282e; border-color: var(--control); }
-        .fkp-key:active { background: #2c2f36; }
+        .fkp-key:hover { background: rgba(255, 255, 255, 0.12); border-color: var(--control); }
+        .fkp-key:active { background: rgba(255, 255, 255, 0.18); }
         .fkp-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 10px; }
         .fkp-act {
             display: inline-flex;
@@ -1181,8 +1190,8 @@
             height: 26px;
             padding: 0 10px;
             border-radius: var(--r-chip);
-            border: 1px solid var(--border);
-            background: var(--active);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.07);
             color: var(--muted);
             font-size: var(--fs-xs);
             cursor: pointer;
@@ -1476,10 +1485,14 @@
             width: min(720px, calc(100vw - 32px));
             max-height: min(760px, calc(100vh - 48px));
             padding: 16px;
-            background: var(--surface);
-            border: 1px solid var(--border);
+            /* 毛玻璃（2026-12-15）：深一档淡黑色，筛选栏/列表仍保持高可读性 */
+            background-color: var(--glass-bg-deep);
+            background-image: var(--glass-sheen);
+            border: 1px solid var(--glass-border);
             border-radius: var(--r-card);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            box-shadow: var(--glass-shadow), var(--glass-inset);
+            backdrop-filter: var(--panel-filter);
+            -webkit-backdrop-filter: var(--panel-filter);
             overflow: hidden;
         }
         #isomer-pre-panel { width: min(760px, calc(100vw - 32px)); z-index: 1150; overflow: hidden; }
@@ -1536,9 +1549,9 @@
             min-height: 0;
             overflow: hidden;
             padding: 10px 12px 0;
-            border: 1px solid var(--rule);
+            border: 1px solid rgba(255, 255, 255, 0.07);
             border-radius: var(--r-control);
-            background: var(--sunken);
+            background-color: var(--glass-bg-deep-soft);
         }
         #isomer-body > #isomer-filter { margin-bottom: 0; }
         #isomer-pre-filter { margin-bottom: 10px; flex: 1 1 auto; }
@@ -1587,7 +1600,7 @@
             margin: 0 -12px;
             padding: 9px 12px 8px;
             border-bottom: 1px solid var(--rule);
-            background: var(--surface);
+            background: rgba(255, 255, 255, 0.035);
         }
         .isof-tray > .isof-sect { margin: 0; }
         .isof-tray-chips {
@@ -1689,7 +1702,7 @@
             padding: 9px 12px;
             border-top: 1px solid var(--rule);
             border-radius: 0 0 5px 5px;
-            background: var(--raised);
+            background: rgba(255, 255, 255, 0.045);
             font-size: var(--fs-xs);
             color: var(--faint);
         }
@@ -1724,7 +1737,7 @@
             margin: 0 -12px;
             padding: 8px 12px;
             border-bottom: 1px solid var(--rule);
-            background: var(--surface);
+            background: rgba(255, 255, 255, 0.035);
             color: var(--muted);
             font-size: var(--fs-xs);
             cursor: pointer;
@@ -1896,9 +1909,9 @@
             flex-wrap: wrap;
             padding: 6px 8px;
             margin-bottom: 10px;
-            border: 1px solid var(--border);
+            border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: var(--r-chip);
-            background: var(--raised);
+            background: rgba(255, 255, 255, 0.045);
             font-size: var(--fs-xs);
             color: var(--muted);
             line-height: 1.5;
@@ -1946,9 +1959,9 @@
         #isomer-pre-progress-wrap {
             padding: 10px;
             margin-bottom: 10px;
-            border: 1px solid var(--rule);
+            border: 1px solid rgba(255, 255, 255, 0.07);
             border-radius: var(--r-control);
-            background: var(--sunken);
+            background: rgba(3, 4, 6, 0.35);
         }
         #isomer-pre-progress { font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); margin-bottom: 6px; }
         #isomer-pre-bar { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
@@ -3030,6 +3043,11 @@
         function ddFadeShow(el, frames) {
             if (!el) return;
             el.style.pointerEvents = '';
+            // 关键：递增令牌使「上一条收起动画」的收尾回调失效（2026-12-15 修复）。
+            // 收起动画被延迟（backdrop-filter 软件光栅下可达 0.6-1.5s）时，旧的收尾
+            // 回调会把刚重新打开的弹窗重新置为 display:none（异构体筛选面板「开始检索」
+            // 突然不可见即此因）；ddFadeHide 只在自己令牌仍最新时才收起。
+            ddToken(el);
             ddAnim(el, frames, DD_IN_MS, DD_EASE_IN);
         }
         function ddFadeHide(el, frames, onHidden) {
