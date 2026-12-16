@@ -3224,6 +3224,7 @@
 
         // 容器尺寸变化 → 同步相机纵横比与渲染器（ResizeObserver 覆盖侧栏折叠/断点切换）
         function resizeRendererToHost() {
+            markSceneActive();       // 画布尺寸/纵横比变化 → 立刻重绘
             const s = viewSize();
             if (camera.aspect !== s.w / s.h) {
                 camera.aspect = s.w / s.h;
@@ -3348,6 +3349,7 @@
         // 旧默认相机距离 ~15.6，苯在 950×804 的画布上只占 ~200px（22%），
         // 大画布看起来空。取景后分子占画布短边约 55-70%，同时兼顾大分子/蛋白。
         function fitViewToMolecule(padding = 1.55) {
+            markSceneActive();       // 相机跳转 → 立刻重绘
             const list = atomsGroup.children.filter(a => a.userData?.isAtom);
             if (!list.length) {
                 controls.target.set(0, 0, 0);
@@ -3524,6 +3526,7 @@
         // 改为惰性重建的 Map<atom, bond[]>，键表结构变化时 markBondsChanged() 置脏。
         let _bondAdjCache = null;
         function markBondsChanged() {
+            markSceneActive();       // 画面必须重绘（静止省帧，见 animate 里 RENDER_IDLE）
             _bondPoolDirty = true;   // 键表变化 → InstancedMesh 键池下次帧重建
             _bondAdjCache = null;
             // 键表变化（含键级变化，如 1→1.5）→ 环枚举缓存失效。
@@ -6404,6 +6407,7 @@ isOptimizing = false;
             }
             torsionAngle += dAngle;
             updateTorsionHUD();
+            markSceneActive();       // 二面角旋转改动几何 → 立刻重绘
         }
 
         // ===== 顺反异构翻转（2026-08 新增）=====
@@ -6859,6 +6863,7 @@ isOptimizing = false;
             if (chk) chk.checked = ATOM_STYLE === 'glow';
         }
         function applyAtomStyle() {
+            markSceneActive();       // 材质更换 → 立刻重绘
             // 存量原子：从共享缓存取新风格材质（缓存按 type|style 有界，无需清理）
             // 存量原子：从重建后的共享缓存取材质
             for (const mesh of atomsGroup.children) {
@@ -6967,6 +6972,7 @@ isOptimizing = false;
         }
 
         function createCompleteAtom(type, position) {
+            markSceneActive();       // 新原子 → 立刻重绘
             const mesh = createAtomMesh(type, position);
             const label = createLabel(type);
             if (label) {
@@ -7091,6 +7097,7 @@ isOptimizing = false;
         }
 
         function setAtomLabelsVisible(on, opts) {
+            markSceneActive();       // 标签显隐 → 立刻重绘
             const want = !!on;
             const silent = !!(opts && opts.silent);
             ATOM_LABELS_VISIBLE = want;
@@ -8049,6 +8056,7 @@ isOptimizing = false;
         }
 
         function setSelectedAtom(atom) {
+            markSceneActive();       // 选中光晕/删除图标变化 → 立刻重绘
             if (selectedAtom) {
                 const glow = selectedAtom.children.find(c => c.isGlowSphere);
                 if (glow) glow.visible = false;
@@ -8341,6 +8349,7 @@ isOptimizing = false;
             redoStack.length = 0;   // 新动作使"恢复"栈失效
             _lastHistoryJSON = json;
             updateHistoryButtons();
+            markSceneActive();       // 任何已提交的改动都要求重绘（静止省帧）
         }
 
         // 连续小步操作（键盘微移）合并为一条：停顿 400ms 后才落一次记录
@@ -8465,6 +8474,7 @@ isOptimizing = false;
             _lockHintShown = false;
             try { localStorage.setItem('MOLECULE_LOCKED', next ? '1' : '0'); } catch (e) {}
             updateLockUI();
+            markSceneActive();   // 锁定态会隐藏 gizmo/删除图标 → 立刻重绘
             if (!(opts && opts.silent)) {
                 showToast(next ? '分子结构已锁定（视角仍可旋转 / 平移 / 缩放）' : '分子结构已解锁', 2000);
             }
@@ -8810,6 +8820,7 @@ isOptimizing = false;
         // 删除指定原子（同时清理其键与标签）
         function removeAtom(atom, skipUpdate = false) {
             if (!atom || !atom.userData) return;
+            markSceneActive();       // 删除原子 → 立刻重绘
             // 移除相关键的几何
             const toRemove = bonds.filter(b => b.atomA === atom || b.atomB === atom);
             for (const bd of toRemove) {
@@ -19100,6 +19111,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
             }));
         }
         function togglePiSystems() {
+            markSceneActive();       // π overlay 显隐 → 立刻重绘
             if (!DELOCAL_PI_ENABLED) { return []; }   // 合并版: 离域π键已关闭, 旧逻辑无 π 高亮
             showPiSystems = !showPiSystems;
             setToggleOn('pi', showPiSystems);
@@ -19342,6 +19354,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
         // 分子重建后刷新孤对方向与可视化（比 toggle 时兜底计算更可靠）。
         // force=true 时强制全部重算（化学环境变化，如补氢/生成器重建后 lp 数会变）
         function refreshLonePairVisuals(force) {
+            markSceneActive();       // 孤对云变化 → 立刻重绘
             let nAtoms = 0;
             for (const child of atomsGroup.children) {
                 if (child.userData && child.userData.isAtom) nAtoms++;
@@ -19570,14 +19583,70 @@ if (smilesInput) smilesInput.value = smilesToUse;
             if (isOptimizing) return 4;
             return 8;
         }
+        // ── 静止画面省帧（2026-12-16）──────────────────────────────────────
+        // 根因：毛玻璃层的 backdrop-filter 每帧都要对「一直在重绘」的 WebGL 画布
+        // 重新做一次模糊。DPR=3（本机 300% 缩放）下这点开销足以顶穿 16.7ms 的帧
+        // 预算——实测去掉全部 backdrop-filter 空闲 60fps、全开 52fps；把画布冻住
+        // 后同样的毛玻璃也回到 60fps。画面真正静止时重绘同一帧没有任何收益，所以
+        // 无操作 500ms 后把画布重绘降到 ~12.5fps；任何指针/滚轮/键盘/相机变动都会
+        // 立刻恢复满帧。只降频、绝不停渲染——最坏情况下画面 80ms 内自动更新，
+        // 不会出现「状态改了但画面不动」。
+        const RENDER_IDLE = { afterMs: 500, intervalMs: 80 };
+        // 注意：下面几个状态量必须用 var——markSceneActive() 会被定义在模块更早处的函数
+        // （如 setMoleculeLocked 的启动调用）在模块求值完成前同步调用，用 let 会踩 TDZ。
+        var _sceneActiveAt = performance.now();
+        var _sceneIdleLastRender = 0;
+        var _sceneRenderCount = 0;
+        function markSceneActive(now) {
+            _sceneActiveAt = (typeof now === 'number') ? now : performance.now();
+        }
+        function sceneIsIdle(now) {
+            // 注意：只认「正在改动画面」的状态。torsionActive 只是进入了单键旋转模式
+            // （可能停留数分钟），不能当成持续动画——真正的拖动由 torsionDragging 标记。
+            if (isDragging || torsionDragging || gizmoAxisDrag || isOptimizing) return false;
+            return (now - _sceneActiveAt) > RENDER_IDLE.afterMs;
+        }
+        // 只有「真的可能需要重绘」的输入才提单帧：
+        // - 画布上的悬停（gizmo/准星反馈）与拖拽；相机变动由 controls 'change' 标记。
+        // - 非输入框里的按键（快捷键会改动场景）；在输入框里打字、滚动/拖动面板
+        //   都不动 3D 画面，此时画布保持静止，毛玻璃背景可直接复用。
+        window.addEventListener('pointermove', (e) => {
+            if (e.target === renderer.domElement) markSceneActive();
+        }, { capture: true, passive: true });
+        window.addEventListener('keydown', (e) => {
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+            markSceneActive();
+        }, { capture: true, passive: true });
+        window.__renderIdle = {
+            afterMs: () => RENDER_IDLE.afterMs,
+            intervalMs: () => RENDER_IDLE.intervalMs,
+            set: (opts) => {
+                if (!opts) return;
+                if (typeof opts.afterMs === 'number') RENDER_IDLE.afterMs = Math.max(0, opts.afterMs);
+                if (typeof opts.intervalMs === 'number') RENDER_IDLE.intervalMs = Math.max(0, opts.intervalMs);
+            },
+            mark: () => markSceneActive(),
+            state: () => ({
+                idle: sceneIsIdle(performance.now()),
+                sinceActiveMs: Math.round(performance.now() - _sceneActiveAt),
+                afterMs: RENDER_IDLE.afterMs,
+                intervalMs: RENDER_IDLE.intervalMs,
+                renders: _sceneRenderCount
+            })
+        };
         // 相机变动（旋转/平移/缩放）后 300ms 内按 30fps 渲染，避免拖完视角画面滞后
         controls.addEventListener('change', () => {
+            markSceneActive();
             if (AUTOMATION_LOW_FX) _autoFastUntil = performance.now() + 300;
         });
         window.__renderPerf = { lowFx: AUTOMATION_LOW_FX, frames: 0, fps: 0, override: _autoFpsOverride, lastFps: () => autoRenderFps() };
 
-        // 实时帧率读数（状态条右下角，11px faint）：统计「实际渲染帧」的间隔，
-        // 0.5s 一窗口 + 指数平滑；低负载限帧时也如实反映，不把 rAF 的回调节拍当帧率。
+        // 实时帧率读数（状态条右下角，11px faint）：
+        // - 普通浏览器：按 rAF 节拍统计（静止省帧期画面本身静止，用户观感就是 60，
+        //   显示 12 反而像故障）；窗口 0.5s + 指数平滑。
+        // - 自动化低负载模式：仍在 renderer.render 之后按真实渲染帧统计（见 animate），
+        //   如实反映限帧后的帧率。
         let _fpsWinStart = 0;
         let _fpsWinFrames = 0;
         let _fpsEma = 0;
@@ -19597,7 +19666,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
             if (_fpsValEl.textContent !== txt) _fpsValEl.textContent = txt;
         }
         // 切后台时 rAF 会暂停，回前台后的第一个窗口不可信 → 重新起窗
-        document.addEventListener('visibilitychange', () => { _fpsWinStart = 0; _fpsWinFrames = 0; });
+        document.addEventListener('visibilitychange', () => {
+            _fpsWinStart = 0; _fpsWinFrames = 0;
+            markSceneActive();   // 回前台后立刻重绘（静止省帧可能已暂停过 rAF）
+        });
         window.__fps = {
             value: () => Math.round(_fpsEma * 10) / 10,
             text: () => (_fpsValEl ? _fpsValEl.textContent : null),
@@ -19616,6 +19688,14 @@ if (smilesInput) smilesInput.value = smilesToUse;
             }
             _autoFrameCount++;
             if (window.__renderPerf) { window.__renderPerf.frames = _autoFrameCount; window.__renderPerf.fps = cap; }
+            // 帧率读数：非自动化环境按 rAF 节拍统计（静止省帧期画面本身是静止的，
+            // 60 才是用户观感）；自动化限帧（cap>0）仍在渲染之后如实统计渲染帧数。
+            if (!cap) updateFpsReadout(now);
+            // 静止省帧：画面无变化时把画布重绘降到 ~12.5fps（见上面 RENDER_IDLE 注释）
+            if (!cap && sceneIsIdle(now)) {
+                if (now - _sceneIdleLastRender < RENDER_IDLE.intervalMs) return;
+                _sceneIdleLastRender = now;
+            }
             controls.update();
             updateGizmo();
             if (showLonePairs) updateLonePairVisuals();
@@ -19626,8 +19706,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
             updateBonds(true);
             // InstancedMesh 双镜像（大分子）：壳层切换 + 实例矩阵同步，须在渲染前
             syncAtomInstancing();
+            _sceneRenderCount++;
             renderer.render(scene, camera);
-            updateFpsReadout(now);
+            if (cap) updateFpsReadout(now);   // 自动化限帧：按渲染帧统计（非限帧时已在上面按 rAF 节拍统计）
             if (window.__renderPerf) window.__renderPerf.calls = renderer.info.render.calls;   // 调试：每帧 draw call 数
             updateAtomLabelOcclusion(now);   // 标签被前方原子挡住时隐藏（透视遮挡）
             labelRenderer.render(scene, camera);
