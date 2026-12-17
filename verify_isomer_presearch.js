@@ -57,8 +57,9 @@ const { chromium } = require('playwright');
         && q1.title.indexOf('检索前筛选') >= 0 && q1.title.indexOf('C') >= 0
         && q1.chips === 19 && q1.types === 8 && q1.formula === 'C12H13N3O2'
         && q1.isomerPanel === 'none', q1);
-    ok('Q2 提示语说明候选超过 400 且命中上限即停',
-        q1.hint.indexOf('400') >= 0 && q1.hint.indexOf('命中达到上限即停止') >= 0,
+    ok('Q2 提示语说明候选超过 400 且自动分批扫描',
+        q1.hint.indexOf('400') >= 0 && q1.hint.indexOf('自动分批') >= 0
+        && q1.hint.indexOf('命中达到上限') >= 0 && q1.hint.indexOf('停止检索') >= 0,
         q1.hint.slice(0, 120));
 
     // 等待候选总数（后台预载）
@@ -267,10 +268,105 @@ const { chromium } = require('playwright');
     }, null, { timeout: 180000 });
     await page.waitForTimeout(500);
     const q13 = await page.evaluate(() => ({ st: window.__isomerPresearch.state(), rows: document.querySelectorAll('#isomer-list label').length }));
-    ok('Q13 不选条件：按序取前 30、扫描限制在一两页内',
-        q13.st.matches === 30 && q13.rows === 30 && q13.st.scanned >= 100 && q13.st.scanned <= 200,
+    ok('Q13 不选条件：按序取前 30、只扫描紧贴上限的一小段',
+        q13.st.matches === 30 && q13.rows === 30 && q13.st.scanned >= 30 && q13.st.scanned <= 150
+        && q13.st.offset >= 50 && q13.st.offset <= 150,
         { matches: q13.st.matches, rows: q13.rows, scanned: q13.st.scanned, offset: q13.st.offset });
     await page.evaluate(() => document.getElementById('isomer-panel-close').click());
+
+    // ============ Q16-Q18 自动分批扫描 / 断点续扫 / 候选上限降级（本地 mock fetch，确定性） ============
+    const mock = await page.evaluate(async () => {
+        const realFetch = window.fetch;
+        const realFetchBound = realFetch.bind(window);
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        // MOCKAUTO: 1380 个候选 = 1270 个 CCO（不命中芳香环）+ 30 个芳香（1..30）
+        //           + 50 个 CCO + 30 个芳香（31..60）
+        const smiOf = (cid) => {
+            if (cid <= 1270) return 'CCO';
+            if (cid <= 1300) return 'c1ccccc1' + 'C'.repeat(cid - 1270);
+            if (cid <= 1350) return 'CCO';
+            return 'c1ccccc1' + 'C'.repeat(cid - 1320);
+        };
+        const total = 1380;
+        let propReqs = 0, listReqs = 0, hasStart = false;
+        window.fetch = async (url, opts) => {
+            const u = String(url);
+            if (/[?&](Start|start|StartRecord|Offset)=/.test(u)) hasStart = true;
+            if (u.indexOf('/compound/fastformula/MOCKAUTO/cids/JSON') >= 0) {
+                listReqs++;
+                const cids = Array.from({ length: total }, (_, i) => i + 1);
+                return { ok: true, status: 200, json: async () => ({ IdentifierList: { CID: cids } }) };
+            }
+            if (u.indexOf('/compound/fastformula/MOCKCAP/cids/JSON') >= 0) {
+                listReqs++;
+                const cap = window.__isomerPresearch.listCap;
+                const cids = Array.from({ length: cap + 1 }, (_, i) => i + 1);
+                return { ok: true, status: 200, json: async () => ({ IdentifierList: { CID: cids } }) };
+            }
+            const m = u.match(/\/compound\/cid\/([0-9,]+)\/property\//);
+            if (m) {
+                propReqs++;
+                const ids = m[1].split(',').map(n => parseInt(n, 10));
+                const props = ids.map(id => {
+                    const smi = smiOf(id);
+                    return { CID: id, MolecularFormula: 'C2H6O', ConnectivitySMILES: smi, SMILES: smi, IUPACName: 'mock-' + id };
+                });
+                return { ok: true, status: 200, json: async () => ({ PropertyTable: { Properties: props } }) };
+            }
+            return realFetchBound(url, opts);
+        };
+        const waitIdle = async () => {
+            for (let i = 0; i < 400; i++) {
+                if (!window.__isomerPresearch.state().running) return;
+                await sleep(50);
+            }
+        };
+        const waitFor = async (fn, n) => { for (let i = 0; i < (n || 200); i++) { if (fn()) return; await sleep(20); } };
+        // Q16：一次点击自动扫过旧 1200 预算（需扫 1300 条才凑满 30 个命中）
+        window.__isomerPresearch.open('MOCKAUTO');
+        await waitFor(() => window.__isomerPresearch.state().total === total);
+        const tOpen = window.__isomerPresearch.state();
+        window.__isomerPresearch.set({ groups: ['aromatic'], types: [], custom: [], groupCounts: {}, customCounts: {}, countRaw: '', noExch: false, mode: 'all', limit: 30, stereoConsider: true, stereoTypes: [] });
+        window.__isomerPresearch.start();
+        await waitIdle();
+        const t1 = window.__isomerPresearch.state();
+        const t1Reqs = { propReqs: propReqs, listReqs: listReqs };
+        // Q17：继续检索从断点续扫（列表不重取、已扫属性不重取）
+        window.__isomerPresearch.continue();
+        await sleep(30);
+        await waitIdle();
+        const t2 = window.__isomerPresearch.state();
+        const t2Reqs = { propReqs: propReqs, listReqs: listReqs };
+        // Q18：候选超过上限 → 保留前 CAP 条并明确提示降级
+        window.__isomerPresearch.open('MOCKCAP');
+        await waitFor(() => window.__isomerPresearch.state().listCapped);
+        const tCap = window.__isomerPresearch.state();
+        const capText = document.getElementById('isomer-pre-progress').textContent;
+        window.__isomerPresearch.close();
+        window.fetch = realFetch;
+        return {
+            tOpen: { total: tOpen.total, totalKnown: tOpen.totalKnown, listLen: tOpen.listLen },
+            t1: { matches: t1.matches, scanned: t1.scanned, offset: t1.offset, exhausted: t1.exhausted, pending: t1.pending },
+            t2: { matches: t2.matches, scanned: t2.scanned, offset: t2.offset, exhausted: t2.exhausted, pending: t2.pending },
+            t1Reqs, t2Reqs, hasStart,
+            tCap: { listCapped: tCap.listCapped, total: tCap.total, totalKnown: tCap.totalKnown, listLen: tCap.listLen },
+            capText
+        };
+    });
+    await page.waitForFunction(() => window.__ddAnim && window.__ddAnim.idle(), null, { timeout: 8000 });
+    ok('Q16 自动分批扫描：一次点击扫 1300 条（超过旧 1200 预算）取满 30 个命中、列表只取一次、无 Start 分页',
+        mock.tOpen.total === 1380 && mock.tOpen.totalKnown === true && mock.tOpen.listLen === 1380
+        && mock.t1.matches === 30 && mock.t1.scanned === 1300 && mock.t1.offset === 1300
+        && mock.t1.exhausted === false && mock.t1.pending === 0
+        && mock.t1Reqs.listReqs === 1 && mock.t1Reqs.propReqs === 26 && mock.hasStart === false, mock);
+    ok('Q17 继续检索从断点续扫：不重取列表也不重扫已扫段，1380 全扫完命中 60',
+        mock.t2.matches === 60 && mock.t2.scanned === 1380 && mock.t2.offset === 1380
+        && mock.t2.exhausted === true && mock.t2.pending === 0
+        && mock.t2Reqs.listReqs === 1 && mock.t2Reqs.propReqs === 28, mock);
+    ok('Q18 候选超过上限：保留前 CAP 条并提示仅可检索前 100,000 个',
+        mock.tCap.listCapped === true && mock.tCap.total === 100000 && mock.tCap.totalKnown === false
+        && mock.tCap.listLen === 100000 && mock.capText.indexOf('超过上限') >= 0
+        && mock.capText.indexOf('100,000') >= 0, { tCap: mock.tCap, capText: mock.capText });
 
     // ============ Q14/Q15 手机尺寸：不超出屏幕、矮屏可滚动 ============
     await page.setViewportSize({ width: 375, height: 667 });

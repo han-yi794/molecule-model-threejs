@@ -2677,7 +2677,7 @@
                     <span class="isof-sub">多条件</span>
                     <select id="isomer-pre-filter-mode"><option value="all">满足全部</option><option value="any">满足任一</option></select>
                     <span class="isof-sub">每次上限</span>
-                    <select id="isomer-pre-limit" title="本次检索最多返回多少个结构；达到即停，可再继续检索下一批">
+                    <select id="isomer-pre-limit" title="本次检索命中达到该数量即暂停输出；结果面板可再点「继续检索更多」取下一批">
                         <option value="30">30 个</option>
                         <option value="60" selected>60 个</option>
                         <option value="120">120 个</option>
@@ -2692,7 +2692,7 @@
             <div id="isomer-pre-bar"><span id="isomer-pre-bar-fill"></span></div>
         </div>
         <div id="isomer-pre-actions">
-            <span class="isof-note">提示：命中达到「每次上限」即停止检索；再次点击「继续检索更多」可往后取下一批。</span>
+            <span class="isof-note">提示：开始后自动分批扫描，命中达到「每次上限」、扫完候选或点「停止检索」时结束；结果面板点「继续检索更多」可再取下一批。</span>
             <button id="isomer-pre-cancel">取消</button>
             <button id="isomer-pre-start">开始检索</button>
         </div>
@@ -14629,12 +14629,14 @@ function smilesToCondensed(smiles) {
         // 是一次性信号：20 秒后它对**所有**使用同一信号的请求生效。C12H13N3O2 有 13,737 个候选、
         // 需 ~275 次属性分块请求，后续请求全部抛 AbortError → 用户只看到「请求失败」。
         // 现在：① 每个请求各自创建超时（绝不复用）；② 429/5xx 短暂退避重试；单块失败不拖垮整体；
-        //       ③ 候选超过阈值时先弹「检索前筛选」，边分页边本地分析结构，命中达到上限立即停。
+        //       ③ 候选超过阈值时先弹「检索前筛选」，本地切片自动分批扫描，命中达到上限/扫完/点停止才结束。
+        // 注意（2026-12-17）：PubChem fastformula 的 cids 接口与 listkey 接口都**忽略 Start 参数**，
+        // ?Start=N 永远返回同一批前 N 条 → 旧的分页续检会在同一批上原地打转。这里改为一次性取回
+        // 候选列表（MaxRecords=CAP+1）后在本地 slice 分批，彻底去掉 Start 分页。
         const PUBCHEM_REST = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
         const ISOF_PRESEARCH_THRESHOLD = 400;   // 候选超过此数 → 先筛选再检索
-        const ISOF_PRE_PAGE = 100;              // 每页 CID 数
         const ISOF_PRE_PROP = 50;               // 属性分块（限制 URL 长度）
-        const ISOF_PRE_LIST_CAP = 20000;        // 一次性取 CID 列表的上限；超过则改为分页拉取
+        const ISOF_PRE_LIST_CAP = 100000;       // 一次性取 CID 列表的上限；超出则仅能扫描前 CAP 个（UI 明确提示）
 
         function pubchemSignal(timeoutMs, runSignal) {
             let to = null;
@@ -14771,8 +14773,12 @@ function smilesToCondensed(smiles) {
             stereoConsider: true, stereoTypes: new Set(),
             limit: 60, running: false, runId: 0, runStart: 0,
             offset: 0, scanned: 0, matches: [], seen: new Set(), seenMode: null,
+            // offset = 已取回属性的 CID 数；pendingProps/pendingIdx = 已取回但尚未判定的属性
+            // （命中达到上限时保留，下次继续检索从断点接着判定，不重复不跳过）。
+            pendingProps: null, pendingIdx: 0,
             total: 0, totalKnown: false, allCids: null, listPromise: null,
-            exhausted: false, abort: null, lastError: '', scanBudget: 1200,
+            listCapped: false, listError: '', stopped: false,
+            exhausted: false, abort: null, lastError: '',
             originText: ''
         };
         let _isofPreChipsBuilt = false;
@@ -14794,10 +14800,6 @@ function smilesToCondensed(smiles) {
             const sel = document.getElementById('isomer-pre-limit');
             const v = sel ? parseInt(sel.value, 10) : 60;
             return isNaN(v) || v <= 0 ? 60 : v;
-        }
-        function isofPreScanBudget() {
-            const lim = _isofPre.limit || isofPreLimit();
-            return Math.max(1200, lim * 20);   // 每次运行最多扫描的候选数（防止极窄条件下无限扫）
         }
         function isofPreTotalText() {
             if (_isofPre.totalKnown) return _isofPre.total.toLocaleString('en-US');
@@ -14840,15 +14842,15 @@ function smilesToCondensed(smiles) {
             const total = isofPreTotalText();
             const scanned = _isofPre.scanned;
             let pct = 0;
-            if (_isofPre.totalKnown && _isofPre.total > 0) pct = scanned / _isofPre.total * 100;
-            else if (_isofPre.running) pct = scanned / Math.max(1, _isofPre.scanBudget) * 100;
-            else pct = _isofPre.exhausted ? 100 : 0;
+            if (_isofPre.total > 0) pct = scanned / _isofPre.total * 100;
+            else if (_isofPre.exhausted) pct = 100;
             if (fill) fill.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + '%';
             if (el) {
                 const parts = [];
                 parts.push('已扫描 ' + scanned.toLocaleString('en-US') + (total ? ' / ' + total : '') + ' 个候选');
                 parts.push('命中 ' + _isofPre.matches.length + ' 个' + (_isofPre.running ? '（每次上限 ' + _isofPre.limit + ' 个）' : ''));
-                if (_isofPre.exhausted) parts.push('已扫描完候选');
+                if (_isofPre.listCapped) parts.push('候选超过上限，仅可检索前 ' + _isofPre.total.toLocaleString('en-US') + ' 个');
+                if (_isofPre.exhausted) parts.push(_isofPre.listCapped ? '已扫描完可检索范围' : '已扫描完候选');
                 if (text) parts.push(text);
                 el.textContent = parts.join(' · ');
             }
@@ -14915,7 +14917,7 @@ function smilesToCondensed(smiles) {
                 isofPreUpdateStatus();
             });
             const lim = document.getElementById('isomer-pre-limit');
-            if (lim) lim.addEventListener('change', () => { _isofPre.limit = isofPreLimit(); _isofPre.scanBudget = isofPreScanBudget(); isofPreUpdateStatus(); });
+            if (lim) lim.addEventListener('change', () => { _isofPre.limit = isofPreLimit(); isofPreUpdateStatus(); });
             const rs = document.getElementById('isomer-pre-filter-reset');
             if (rs) rs.addEventListener('click', isofPreResetFilter);
             const close = document.getElementById('isomer-pre-close');
@@ -14937,44 +14939,46 @@ function smilesToCondensed(smiles) {
                 if (e.key === 'Escape') { e.preventDefault(); hideIsomerPresearchPanel(); }
             });
         }
+        // 一次性拉取完整候选列表（PubChem fastformula 忽略 Start，无法用 Start 分页）。
+        // 超过 ISOF_PRE_LIST_CAP 时只保留前 CAP 个并标记 listCapped，由 UI 明确提示上限降级。
         function isofPreEnsureCidList() {
             if (Array.isArray(_isofPre.allCids)) return Promise.resolve(_isofPre.allCids);
             if (_isofPre.listPromise) return _isofPre.listPromise;
             const formula = _isofPre.formula;
-            _isofPre.listPromise = (async () => {
+            let self = null;
+            self = (async () => {
                 try {
-                    const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + (ISOF_PRE_LIST_CAP + 1), { timeout: 30000, tries: 2 });
+                    const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + (ISOF_PRE_LIST_CAP + 1), { timeout: 45000, tries: 2 });
                     const cids = (j && j.IdentifierList && j.IdentifierList.CID) || [];
                     if (_isofPre.formula !== formula) return null;
-                    if (cids.length <= ISOF_PRE_LIST_CAP) {
+                    _isofPre.listError = '';
+                    if (cids.length > ISOF_PRE_LIST_CAP) {
+                        _isofPre.allCids = cids.slice(0, ISOF_PRE_LIST_CAP);
+                        _isofPre.listCapped = true;
+                        _isofPre.total = ISOF_PRE_LIST_CAP;
+                        _isofPre.totalKnown = false;   // 超过上限：只报下界，仅可检索前 CAP 个
+                    } else {
                         _isofPre.allCids = cids;
+                        _isofPre.listCapped = false;
                         _isofPre.total = cids.length;
                         _isofPre.totalKnown = true;
-                    } else {
-                        _isofPre.total = ISOF_PRE_LIST_CAP;
-                        _isofPre.totalKnown = false;   // 超过 2 万：改分页拉取，只报下界
                     }
-                    if (!_isofPre.running) isofPreUpdateProgress('候选总数已就绪');
+                    if (!_isofPre.running && !_isofPre.stopped) isofPreUpdateProgress('候选总数已就绪');
                     return _isofPre.allCids;
                 } catch (e) {
+                    if (_isofPre.formula !== formula) return null;
+                    _isofPre.listError = '候选列表获取失败，请检查网络后重试';
                     if (!_isofPre.running) {
                         const el = document.getElementById('isomer-pre-progress');
-                        if (el) el.textContent = '候选总数统计失败（检索时改用分页拉取，不影响使用）';
+                        if (el) el.textContent = _isofPre.listError;
                     }
                     return null;
                 } finally {
-                    _isofPre.listPromise = null;
+                    if (_isofPre.listPromise === self) _isofPre.listPromise = null;
                 }
             })();
-            return _isofPre.listPromise;
-        }
-        async function isofPreCidWindow(start, count) {
-            if (Array.isArray(_isofPre.allCids)) return _isofPre.allCids.slice(start, start + count);
-            const j = await pubchemJsonRetry(
-                isofCidsUrl(_isofPre.formula) + '?Start=' + start + '&MaxRecords=' + count,
-                { timeout: 15000, tries: 2, signal: _isofPre.abort ? _isofPre.abort.signal : null }
-            );
-            return (j && j.IdentifierList && j.IdentifierList.CID) || [];
+            _isofPre.listPromise = self;
+            return self;
         }
         // opts.originText：来源说明（如“画布分子 C₄H₁₀（含 10 个隐式氢）”），
         // 由「从画布查找异构体」入口传入，检索完成后原样带进结果面板说明条。
@@ -14999,11 +15003,13 @@ function smilesToCondensed(smiles) {
             _isofPre.threshold = threshold || ISOF_PRESEARCH_THRESHOLD;
             _isofPre.offset = 0; _isofPre.scanned = 0;
             _isofPre.matches = []; _isofPre.seen = new Set(); _isofPre.seenMode = null;
+            _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
             _isofPre.runStart = 0; _isofPre.total = 0; _isofPre.totalKnown = false;
             _isofPre.allCids = null; _isofPre.listPromise = null;
+            _isofPre.listCapped = false; _isofPre.listError = '';
+            _isofPre.stopped = false;
             _isofPre.exhausted = false; _isofPre.abort = null; _isofPre.lastError = '';
             _isofPre.limit = isofPreLimit();
-            _isofPre.scanBudget = isofPreScanBudget();
             hideIsomerPanel();   // 避免两层弹窗叠加
             isofPreSyncUI();
             const title = document.getElementById('isomer-pre-title');
@@ -15012,7 +15018,8 @@ function smilesToCondensed(smiles) {
             if (hint) {
                 hint.innerHTML = (_isofPre.originText ? _isofPre.originText + '<br/>' : '')
                     + '该分子式在 PubChem 的候选<b>超过 ' + _isofPre.threshold + ' 个</b>。直接全量拉取结构会请求超时，'
-                    + '请先按结构特征收窄范围——检索会从前往后扫描候选，<b>命中达到上限即停止</b>，无需等待全部记录。<br/>'
+                    + '请先按结构特征收窄范围——点击「开始检索」后会<b>自动分批从前往后扫描</b>，无需手动继续；'
+                    + '<b>命中达到上限</b>、扫描完候选或点击「停止检索」时结束。<br/>'
                     + '提示：不选任何条件时按 PubChem 顺序取前若干条；结构分析不可用的候选会被跳过。';
             }
             const prog = document.getElementById('isomer-pre-progress');
@@ -15026,7 +15033,7 @@ function smilesToCondensed(smiles) {
                 { opacity: 0, transform: 'translate(-50%, -50%) scale(.97)' },
                 { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' }
             ]);
-            isofPreEnsureCidList();   // 后台取总数并预载 CID 列表（失败则由检索时分页兜底）
+            isofPreEnsureCidList();   // 后台预载完整 CID 列表并统计总数（检索时复用同一请求，不再分页）
             return true;
         }
         function hideIsomerPresearchPanel() {
@@ -15042,6 +15049,7 @@ function smilesToCondensed(smiles) {
             if (!_isofPre.running) return;
             _isofPre.runId++;
             _isofPre.running = false;
+            _isofPre.stopped = true;
             if (_isofPre.abort) { try { _isofPre.abort.abort(); } catch (e) {} _isofPre.abort = null; }
             isofPreSetRunning(false);
             isofPreUpdateProgress('已停止');
@@ -15064,15 +15072,16 @@ function smilesToCondensed(smiles) {
             // 必须重新开始收集，否则 seen 集合混合两种键会漏/重。
             if (resume && _isofPre.seenMode != null && _isofPre.seenMode !== mergeStereo) resume = false;
             _isofPre.limit = isofPreLimit();
-            _isofPre.scanBudget = isofPreScanBudget();
             hideSmilesKeypad();   // 开始检索时收起键盘，避免浮层挡住进度条
             if (!resume) {
                 _isofPre.offset = 0; _isofPre.scanned = 0;
                 _isofPre.matches = []; _isofPre.seen = new Set(); _isofPre.seenMode = mergeStereo;
-                _isofPre.exhausted = false; _isofPre.total = 0; _isofPre.totalKnown = false;
-                _isofPre.allCids = null;
+                _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
+                _isofPre.exhausted = false;
+                // 候选列表在 openIsomerPresearchPanel 已后台预载，这里保留复用（不重复请求）。
             }
             _isofPre.lastError = '';
+            _isofPre.stopped = false;
             _isofPre.runStart = _isofPre.matches.length;
             const target = _isofPre.runStart + _isofPre.limit;
             _isofPre.abort = new AbortController();
@@ -15087,39 +15096,47 @@ function smilesToCondensed(smiles) {
                     { opacity: 1, transform: 'translate(-50%, -50%) scale(1)' }
                 ]);
             }
-            let scannedThisRun = 0;
             try {
-                await isofPreEnsureCidList();
+                const list = await isofPreEnsureCidList();
                 if (runId !== _isofPre.runId) return;
-                while (runId === _isofPre.runId && !_isofPre.exhausted
-                       && _isofPre.matches.length < target && scannedThisRun < _isofPre.scanBudget) {
-                    const want = Math.min(ISOF_PRE_PAGE, _isofPre.scanBudget - scannedThisRun);
-                    let batch = [];
-                    try {
-                        batch = await isofPreCidWindow(_isofPre.offset, want);
-                    } catch (e) {
-                        if (runId !== _isofPre.runId) return;
-                        _isofPre.lastError = '候选分页获取失败：' + (e && e.message ? e.message : String(e));
-                        break;
-                    }
-                    if (runId !== _isofPre.runId) return;
-                    if (!batch.length) { _isofPre.exhausted = true; break; }
-                    _isofPre.offset += batch.length;
-                    _isofPre.scanned += batch.length;
-                    scannedThisRun += batch.length;
-                    for (let i = 0; i < batch.length && _isofPre.matches.length < target; i += ISOF_PRE_PROP) {
-                        const chunk = batch.slice(i, i + ISOF_PRE_PROP);
-                        let props = [];
-                        try {
-                            const pj = await pubchemJsonRetry(isofPropsUrl(chunk), { timeout: 20000, tries: 3, signal: _isofPre.abort ? _isofPre.abort.signal : null });
-                            props = (pj && pj.PropertyTable && pj.PropertyTable.Properties) || [];
-                        } catch (e) {
+                if (!Array.isArray(list)) {
+                    _isofPre.lastError = _isofPre.listError || '候选列表获取失败，请检查网络后重试';
+                } else {
+                    // 自动分批扫描：一直推进到命中达到上限（target）、候选扫完或用户点停止。
+                    // 属性按 50 个一块请求，块内逐条判定；命中满额时剩余属性留在 pendingProps，
+                    // 继续检索从断点接着判定——不重复扫描同一批，也不跳过未判定条目。
+                    while (runId === _isofPre.runId && !_isofPre.exhausted && _isofPre.matches.length < target) {
+                        // 1) 需要时取下一块属性（本地 slice，绝不使用无效的 Start 分页）
+                        if (!_isofPre.pendingProps || _isofPre.pendingIdx >= _isofPre.pendingProps.length) {
+                            if (_isofPre.offset >= list.length) {
+                                _isofPre.exhausted = true;
+                                _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
+                                break;
+                            }
+                            const cids = list.slice(_isofPre.offset, _isofPre.offset + ISOF_PRE_PROP);
+                            let props = [];
+                            try {
+                                const pj = await pubchemJsonRetry(isofPropsUrl(cids), { timeout: 20000, tries: 3, signal: _isofPre.abort ? _isofPre.abort.signal : null });
+                                props = (pj && pj.PropertyTable && pj.PropertyTable.Properties) || [];
+                            } catch (e) {
+                                if (runId !== _isofPre.runId) return;
+                                _isofPre.lastError = '部分结构获取失败，已跳过';
+                            }
                             if (runId !== _isofPre.runId) return;
-                            _isofPre.lastError = '部分结构获取失败，已跳过';
+                            _isofPre.offset += cids.length;
+                            _isofPre.pendingProps = props.length ? props : null;
+                            _isofPre.pendingIdx = 0;
+                            if (_isofPre.offset >= list.length && !_isofPre.pendingProps) {
+                                _isofPre.exhausted = true;
+                                break;
+                            }
+                            if (!_isofPre.pendingProps) { isofPreUpdateProgress(); continue; }
                         }
-                        if (runId !== _isofPre.runId) return;
-                        for (const x of props) {
-                            if (_isofPre.matches.length >= target) break;
+                        // 2) 逐条判定，命中达到上限即停（剩余属性留待下次继续检索）
+                        const props = _isofPre.pendingProps;
+                        while (_isofPre.pendingIdx < props.length && _isofPre.matches.length < target) {
+                            const x = props[_isofPre.pendingIdx++];
+                            _isofPre.scanned++;
                             const it = isofNormalizeProperty(x, _isofPre.formula);
                             if (!it) continue;
                             // 去重键（2026-12-11）：开启「考虑立体异构」用立体 SMILES（顺/反与手性各自保留）；
@@ -15145,9 +15162,14 @@ function smilesToCondensed(smiles) {
                             _isofPre.seen.add(key);
                             _isofPre.matches.push(it);
                         }
+                        if (_isofPre.pendingIdx >= props.length) {
+                            _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
+                        }
+                        if (_isofPre.offset >= list.length && !_isofPre.pendingProps) {
+                            _isofPre.exhausted = true;
+                        }
                         isofPreUpdateProgress();
                     }
-                    isofPreUpdateProgress();
                 }
             } catch (e) {
                 if (runId !== _isofPre.runId) return;
@@ -15167,6 +15189,7 @@ function smilesToCondensed(smiles) {
                         scanned: _isofPre.scanned,
                         total: _isofPre.total,
                         totalKnown: _isofPre.totalKnown,
+                        listCapped: !!_isofPre.listCapped,
                         exhausted: _isofPre.exhausted,
                         limit: _isofPre.limit,
                         added: added,
@@ -15176,9 +15199,17 @@ function smilesToCondensed(smiles) {
                 if (panel) panel.style.display = 'none';
             } else {
                 isofPreUpdateProgress(_isofPre.exhausted ? '没有符合条件的结构' : (added === 0 ? '本次未新增命中' : ''));
-                const msg = _isofPre.exhausted
-                    ? '已扫描全部候选，未找到符合当前筛选条件的结构，请放宽条件'
-                    : ('已扫描 ' + _isofPre.scanned.toLocaleString('en-US') + ' 个候选仍无命中，可点「开始检索」继续往后扫描，或放宽条件');
+                let msg;
+                if (_isofPre.lastError && !_isofPre.exhausted) {
+                    msg = _isofPre.lastError;
+                } else if (_isofPre.exhausted) {
+                    msg = (_isofPre.lastError ? _isofPre.lastError + '；' : '')
+                        + (_isofPre.listCapped
+                            ? '候选超过上限，已扫描前 ' + _isofPre.total.toLocaleString('en-US') + ' 个仍未找到符合条件的结果，请加严筛选条件'
+                            : '已扫描全部候选，未找到符合当前筛选条件的结构，请放宽条件');
+                } else {
+                    msg = '已扫描 ' + _isofPre.scanned.toLocaleString('en-US') + ' 个候选仍无命中，可放宽条件后重试';
+                }
                 isofPreUpdateStatus(msg);
                 showToast(msg, 3600);
             }
@@ -15186,6 +15217,13 @@ function smilesToCondensed(smiles) {
         function continueIsomerPresearch() {
             if (_isofPre.running) return;
             const more = document.getElementById('isomer-presearch-more');
+            if (_isofPre.exhausted) {
+                const msg = _isofPre.listCapped
+                    ? '候选超过上限，仅能检索前 ' + ISOF_PRE_LIST_CAP.toLocaleString('en-US') + ' 个，请加严筛选条件'
+                    : '已扫描完所有候选';
+                showToast(msg, 2600);
+                return;
+            }
             if (more) more.classList.add('isof-busy');
             if (!_isofPre.formula) {
                 if (_isomerCurrentFormula) openIsomerPresearchPanel(_isomerCurrentFormula, ISOF_PRESEARCH_THRESHOLD);
@@ -15198,6 +15236,7 @@ function smilesToCondensed(smiles) {
         }
         window.__isomerPresearch = {
             threshold: ISOF_PRESEARCH_THRESHOLD,
+            listCap: ISOF_PRE_LIST_CAP,
             open: (formula) => openIsomerPresearchPanel(formula || 'C12H13N3O2', ISOF_PRESEARCH_THRESHOLD),
             close: hideIsomerPresearchPanel,
             start: () => runIsomerPresearch({ resume: false }),
@@ -15244,9 +15283,12 @@ function smilesToCondensed(smiles) {
                 formula: _isofPre.formula, running: _isofPre.running,
                 offset: _isofPre.offset, scanned: _isofPre.scanned,
                 total: _isofPre.total, totalKnown: _isofPre.totalKnown,
+                listCapped: !!_isofPre.listCapped,
+                listLen: Array.isArray(_isofPre.allCids) ? _isofPre.allCids.length : 0,
+                pending: _isofPre.pendingProps ? Math.max(0, _isofPre.pendingProps.length - _isofPre.pendingIdx) : 0,
                 matches: _isofPre.matches.length, exhausted: _isofPre.exhausted,
                 limit: _isofPre.limit, filter: isofPreSnapshot(),
-                lastError: _isofPre.lastError
+                lastError: _isofPre.lastError, listError: _isofPre.listError
             }),
             matches: () => _isofPre.matches.map(it => ({ name: it.name, smiles: it.smiles, isoSmiles: it.isoSmiles || null, groups: it._an ? it._an.groups : null, count: it._an ? it._an.count : null }))
         };
@@ -15687,11 +15729,15 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 const ps = opts.presearch;
                 const total = ps.totalKnown ? ps.total.toLocaleString('en-US') : (ps.total ? '>' + ps.total.toLocaleString('en-US') : '');
                 let s = (opts.originText ? opts.originText + ' · ' : '')
-                    + '预筛选：已扫描 ' + ps.scanned.toLocaleString('en-US') + (total ? ' / ' + total : '') + ' 个候选 · 命中 ' + items.length + ' 个（每次上限 ' + ps.limit + ' 个）';
-                if (ps.exhausted) s += ' · 已扫描完候选';
+                    + '预筛选：已扫描 ' + ps.scanned.toLocaleString('en-US') + (total ? ' / ' + total : '') + ' 个候选 · 命中 ' + items.length + ' 个（每批上限 ' + ps.limit + ' 个）';
+                if (ps.listCapped) s += ' · 候选超过上限，仅可检索前 ' + (ps.total || 0).toLocaleString('en-US') + ' 个';
+                if (ps.exhausted) s += ps.listCapped ? ' · 已扫描完可检索范围' : ' · 已扫描完候选';
                 if (ps.canContinue) s += ' · 可继续往后检索';
                 if (noteTxt) noteTxt.textContent = s;
-                if (more) more.style.display = ps.canContinue ? 'inline' : 'none';
+                if (more) {
+                    more.style.display = ps.canContinue ? 'inline' : 'none';
+                    more.title = '从上次断点继续往后扫描，再取一批（最多 ' + ps.limit + ' 个）';
+                }
                 if (note) note.style.display = 'flex';
             } else if (opts.originText) {
                 // 从画布反推分子式检索：说明条标注来源（含隐式氢 / 多片段），
