@@ -2565,7 +2565,7 @@
                         <div class="isof-chips isof-palette" id="isomer-group-chips"></div>
                         <div class="isof-empty" id="isomer-group-empty">已全部选中</div>
                         <div class="isof-custom">
-                            <input type="text" id="isomer-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
+                            <input type="text" id="isomer-custom-input" class="isof-custom-input" placeholder="SMILES 自定义基团，如 R-OH、CH3-R、R-CH2-R" title="按子结构匹配（元素 / 芳香性 / 键级）；R 表示与宿主相连的位置（可多个、可任意位置），如 R-OH、CH3-R、R-CH2-R；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
                             <div class="isof-line">
                                 <span class="isof-mini-btn" id="isomer-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
                                 <span class="isof-mini-btn primary" id="isomer-custom-add" title="添加为筛选条件">添加</span>
@@ -2645,7 +2645,7 @@
                     <div class="isof-chips isof-palette" id="isomer-pre-group-chips"></div>
                     <div class="isof-empty" id="isomer-pre-group-empty">已全部选中</div>
                     <div class="isof-custom">
-                        <input type="text" id="isomer-pre-custom-input" class="isof-custom-input" placeholder="SMILES 或半键基团，如 -OH、CH3-、-CH2-" title="按子结构匹配（元素 / 芳香性 / 键级）；前缀/后缀 - 标记半键（开放连接点，可一个或两个），如 -OH、CH3-、-CH2-；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
+                        <input type="text" id="isomer-pre-custom-input" class="isof-custom-input" placeholder="SMILES 自定义基团，如 R-OH、CH3-R、R-CH2-R" title="按子结构匹配（元素 / 芳香性 / 键级）；R 表示与宿主相连的位置（可多个、可任意位置），如 R-OH、CH3-R、R-CH2-R；方括号可约束氢数，如 [CH3]" autocomplete="off" spellcheck="false" />
                         <div class="isof-line">
                             <span class="isof-mini-btn" id="isomer-pre-custom-keypad-btn" title="用小键盘输入 SMILES">小键盘</span>
                             <span class="isof-mini-btn primary" id="isomer-pre-custom-add" title="添加为筛选条件">添加</span>
@@ -2746,7 +2746,7 @@
             </span>
             <span id="smiles-keypad-close" data-icon="x" data-size="14" title="关闭"></span>
         </div>
-        <div class="fkp-sect">原子</div>
+        <div class="fkp-sect">原子 / 连接点 R</div>
         <div id="smiles-keypad-atoms" class="fkp-grid"></div>
         <div class="fkp-sect">芳香 / 括号</div>
         <div id="smiles-keypad-arom" class="fkp-grid"></div>
@@ -13723,29 +13723,70 @@ function smilesToCondensed(smiles) {
             if (!raw) return { ok: false, error: '请输入 SMILES' };
             if (_isofQueryCache.has(raw)) return _isofQueryCache.get(raw);
             const res = (function () {
-                // 半键解析（2026-11-28，用户需求「通过输入“-”来确定半键的位置（可以有一个或两个半键）」）：
-                // 前缀/后缀 `-` 标记开放连接点：-OH（O 上 1 个半键）、CH3-、-CH2-（同一原子 2 个
-                // 半键 = 桥接 CH2）、-CH2-CH2-（两端各 1 个半键 = 链接子）。中段的 - 是普通单键。
-                let body = raw;
-                let openLeft = false, openRight = false;
-                while (/^-/.test(body)) { openLeft = true; body = body.replace(/^-/, '').trim(); }
-                while (/-$/.test(body)) { openRight = true; body = body.replace(/-$/, '').trim(); }
-                if (!body) return { ok: false, error: '请输入 SMILES' };
-                const stripped = stripStereoMarkers(body).trim();
+                // 连接点占位 R（2026-12-18，用户需求「不再使用半键，而是使用 R 占位，同时统一使用
+                // SMILES 输入自定义基团，其中 R 可以变动」）：R 是 Markush 式连接点，不计入查询子图；
+                // 每个 R 必须为端基（恰连一个真实原子），把该原子的 open 加 1——与旧半键语义等价
+                //（R-OH ≡ -OH、R-CH2-R ≡ -CH2-）。R 可出现在任意位置、可有多个；方括号写法
+                // [R]/[R1]/[R2] 同样支持。
+                const stripped = stripStereoMarkers(raw).trim();
                 if (!stripped) return { ok: false, error: '请输入 SMILES' };
                 if (stripped.indexOf('.') >= 0) return { ok: false, error: '只支持单个片段（不要用 . 分隔）' };
+                // 旧半键写法已废弃：前缀/后缀键符号会被解析器静默忽略（-OH 变成 O），这里显式拒绝。
+                if (/^[-=#]/.test(stripped) || /[-=#]$/.test(stripped)) {
+                    return { ok: false, error: '不再支持半键写法，请用 R 表示连接点，如 R-OH、CH3-R、R-CH2-R' };
+                }
                 // 裸 H 记号归一（2026-11-28）：宿主图只有重原子（H 隐式），而 'OH' 会解析成
                 // O+显式H 原子的双节点图 → 在只有重原子的候选里永不匹配。把括号外「元素后紧跟
                 // 的 H(数字)」统一收进方括号（OH→[OH]、CH3→[CH3]、NH2→[NH2]），方括号段跳过。
                 const normalizeBareH = (s) => s.split(/(\[[^\]]*\])/).map(seg => seg.startsWith('[') ? seg
                     : seg.replace(/([A-Z][a-z]?)H(\d?)/g, (m, el, d) => '[' + el + 'H' + (d || '') + ']')).join('');
-                const parseTarget = normalizeBareH(stripped);
+                // R → [Na] 哨兵：parseSmiles 只认元素白名单（不含 R），解析后再把哨兵原子剔除。
+                const rPrep = (function (s) {
+                    let out = '';
+                    for (let i = 0; i < s.length; i++) {
+                        const ch = s[i];
+                        if (ch === '[') {
+                            const j = s.indexOf(']', i);
+                            if (j < 0) { out += s.slice(i); break; }
+                            out += /^R\d*$/.test(s.slice(i + 1, j)) ? '[Na]' : s.slice(i, j + 1);
+                            i = j;
+                            continue;
+                        }
+                        out += ch === 'R' ? '[Na]' : ch;
+                    }
+                    return out;
+                })(normalizeBareH(stripped));
                 let p = null;
-                try { p = parseSmiles(parseTarget); } catch (e) { p = null; }
+                try { p = parseSmiles(rPrep); } catch (e) { p = null; }
                 if (!p || p.error || !p.atoms || !p.atoms.length) {
                     return { ok: false, error: 'SMILES 解析失败' + (p && p.error && p.error.msg ? '：' + p.error.msg : '') };
                 }
-                const atoms = p.atoms, bonds = p.bonds, n = atoms.length;
+                const allAtoms = p.atoms, allBonds = p.bonds;
+                // 哨兵原子剔除：校验每个 R 恰为端基（度 1、邻居是真实原子），再把剩余原子/键
+                // 重排为真实查询图。用户自行写的 [Na] 同样按连接点处理（自定义基团面向有机骨架）。
+                const phSet = new Set();
+                for (let i = 0; i < allAtoms.length; i++) if (allAtoms[i].type === 'Na') phSet.add(i);
+                const phAdj = allAtoms.map(() => []);
+                if (phSet.size) {
+                    allBonds.forEach(b => { phAdj[b[0]].push(b[1]); phAdj[b[1]].push(b[0]); });
+                    for (const i of phSet) {
+                        const nb = phAdj[i];
+                        if (nb.length === 0) return { ok: false, error: 'R 必须连接一个原子（如 R-OH）' };
+                        if (nb.length > 1) return { ok: false, error: 'R 只能作为端基连接一个原子（如 R-CH2-R 中每个 R 各连一个原子）' };
+                        if (phSet.has(nb[0])) return { ok: false, error: '两个 R 不能直接相连，中间需要有真实原子' };
+                    }
+                }
+                const realIdx = new Array(allAtoms.length).fill(-1);
+                let n = 0;
+                for (let i = 0; i < allAtoms.length; i++) if (!phSet.has(i)) realIdx[i] = n++;
+                if (!n) return { ok: false, error: '至少需要一个真实原子（R 只是连接点占位）' };
+                const atoms = allAtoms.filter((a, i) => !phSet.has(i));
+                const bonds = [];
+                allBonds.forEach(b => {
+                    const a0 = realIdx[b[0]], a1 = realIdx[b[1]];
+                    if (a0 < 0 || a1 < 0) return;   // R 的连接键不计入子图
+                    bonds.push([a0, a1, b[2]]);
+                });
                 if (n > ISOF_CUSTOM_MAX_ATOMS) return { ok: false, error: '查询结构过大（最多 ' + ISOF_CUSTOM_MAX_ATOMS + ' 个重原子）' };
                 if (bonds.length > ISOF_CUSTOM_MAX_BONDS) return { ok: false, error: '查询结构过大（最多 ' + ISOF_CUSTOM_MAX_BONDS + ' 条键）' };
                 const adj = atoms.map(() => []);
@@ -13773,10 +13814,9 @@ function smilesToCondensed(smiles) {
                         if (bi !== undefined) aromRingBond.add(bi);
                     });
                 });
-                // 开放连接点：首原子（前缀 -）与末原子（后缀 -），同一原子可为 2（-CH2- 单原子桥）
+                // 开放连接点：每个 R 占位记到它唯一的真实邻居上（同一原子可多个 R → open 2 = 桥接）
                 const open = new Array(n).fill(0);
-                if (openLeft) open[0] += 1;
-                if (openRight) open[n - 1] += 1;
+                for (const i of phSet) open[realIdx[phAdj[i][0]]] += 1;
                 return {
                     ok: true,
                     raw: raw,
@@ -13804,7 +13844,7 @@ function smilesToCondensed(smiles) {
             const g = an.graph, q = query;
             const hn = g.el.length, qn = q.n;
             if (!hn || qn > hn) return false;
-            // 候选集：元素 + 芳香性 + 显式氢下限 + 度 + 半键开放度
+            // 候选集：元素 + 芳香性 + 显式氢下限 + 度 + R 连接点开放度
             //（open 点要求宿主原子在子图外还有重原子邻居：总重度 ≥ 子图内度 + open）
             const cand = new Array(qn);
             for (let i = 0; i < qn; i++) {
@@ -13843,9 +13883,9 @@ function smilesToCondensed(smiles) {
                 }
                 return true;
             };
-            // 半键验证（全部映射完成后）：open 点要求宿主原子在子图外还有 ≥ open 个
-            // 重原子邻居（graph.adj 全是重原子）。-OH 的 O 不能悬空（无重原子邻居即水），
-            // -CH2- 需要两侧各接一个重原子（桥接）。
+            // R 连接点验证（全部映射完成后）：open 点要求宿主原子在子图外还有 ≥ open 个
+            // 重原子邻居（graph.adj 全是重原子）。R-OH 的 O 不能悬空（无重原子邻居即水），
+            // R-CH2-R 需要两侧各接一个重原子（桥接）。
             const openOk = () => {
                 for (let qi = 0; qi < qn; qi++) {
                     const op = q.atoms[qi].open || 0;
@@ -13876,7 +13916,7 @@ function smilesToCondensed(smiles) {
         }
 
         // 结果记忆化：同一结构对象（it._an）对同一查询只算一次。
-        // key 用原始输入（含 - 半键标记）：'-OH' 与 'OH' 是不同查询，不能共享缓存。
+        // key 用原始输入（含 R 占位标记）：'R-OH' 与 'ROH' 语义相同但视为不同查询，不共享缓存。
         function isofMatchCustom(an, smiles) {
             if (!an) return false;
             const raw = String(smiles == null ? '' : smiles).trim();
@@ -14234,7 +14274,7 @@ function smilesToCondensed(smiles) {
             const comp = isofCompileCustom(val);
             if (!comp.ok) { isofCustomHint(owner, comp.error); return false; }
             if (!st.custom) st.custom = [];
-            // chip 存原始输入（含 - 半键标记），匹配也用原始输入
+            // chip 存原始输入（含 R 占位标记），匹配也用原始输入
             if (st.custom.indexOf(comp.raw) < 0) st.custom.push(comp.raw);
             if (input) { input.value = ''; input.classList.remove('isof-invalid'); }
             isofCustomHint(owner, '');
@@ -16548,7 +16588,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
         // ============ SMILES 小键盘（2026-11）：异构体「自定义基团」输入 ============
         // 复用分子式键盘的 .fkp-* 样式与交互模型（标题栏拖动、先显示再测量、视口夹取）。
         // 与分子式键盘的区别：键集是 SMILES 语法片段，目标是两个筛选面板的输入框。
-        const SMILES_KEY_ATOMS = ['C','N','O','S','P','F','Cl','Br','I','H'];
+        const SMILES_KEY_ATOMS = ['C','N','O','S','P','F','Cl','Br','I','H','R'];
         const SMILES_KEY_AROM = ['c','n','o','s','(',')','[',']'];
         const SMILES_KEY_MISC = ['1','2','3','4','5','6','7','8','9','=','+','-','#','%'];
         let smilesKeypadOwner = 'isomer';
