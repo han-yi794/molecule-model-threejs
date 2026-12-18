@@ -115,7 +115,8 @@ const { chromium } = require('playwright');
             isobutaneC: C('CC(C)C', 'C'),
             isobutaneCH3: C('CC(C)C', '[CH3]'),
             diene: C('C=CC=C', 'C=C'),
-            diolOH: C('OCCO', '-OH'),
+            diolOH: C('OCCO', 'R-OH'),
+            diolOHNoDash: C('OCCO', 'ROH'),
             naphBenzene: C('c1ccc2ccccc2c1', 'c1ccccc1'),
             benzeneSym: C('c1ccccc1', 'c1ccccc1'),
             cap2: C('CC(C)C', 'C', 2),
@@ -123,9 +124,9 @@ const { chromium } = require('playwright');
             noMatch: C('CCO', 'C#N')
         };
     });
-    ok('A4 自定义基团计数（对称映射去重、半键、cap 截断）',
+    ok('A4 自定义基团计数（对称映射去重、R 连接点、cap 截断）',
         a4.ccoEther === 3 && a4.oEther === 2 && a4.isobutaneC === 4 && a4.isobutaneCH3 === 3
-        && a4.diene === 2 && a4.diolOH === 2 && a4.naphBenzene === 2 && a4.benzeneSym === 1
+        && a4.diene === 2 && a4.diolOH === 2 && a4.diolOHNoDash === 2 && a4.naphBenzene === 2 && a4.benzeneSym === 1
         && a4.cap2 === 2 && a4.cap1 === 1 && a4.noMatch === 0, a4);
 
     // ============ M 真实 UI：C2H6O ============
@@ -218,6 +219,7 @@ const { chromium } = require('playwright');
     const m5a = await page.evaluate(() => ({
         owner: window.__smilesKeypad.owner(),
         keys: document.querySelectorAll('#smiles-keypad .fkp-key').length,
+        hasR: !!document.querySelector('#smiles-keypad .fkp-key[data-smiles-key="R"]'),
         visible: getComputedStyle(document.getElementById('smiles-keypad')).display !== 'none',
         inView: (() => {
             const r = document.getElementById('smiles-keypad').getBoundingClientRect();
@@ -236,7 +238,7 @@ const { chromium } = require('playwright');
     const m5d = await panelState();
     const m5e = await page.evaluate(() => document.getElementById('isomer-custom-input').value);
     ok('M5 小键盘真实输入 CCO、退格、确定 → chip + 收起 + 清空输入',
-        m5a.owner === 'isomer' && m5a.keys === 32 && m5a.visible && m5a.inView
+        m5a.owner === 'isomer' && m5a.keys === 33 && m5a.hasR && m5a.visible && m5a.inView
         && m5b === 'CCO' && m5c === 'CC' && m5d.custom[0] === 'CCO' && m5d.vis === 1 && m5e === '', { m5a, m5b, m5c, m5d, m5e });
 
     // ============ M5b 光标中部插入 / 中部退格（2026-12-07，与分子式小键盘同款修复）============
@@ -391,7 +393,7 @@ const { chromium } = require('playwright');
         && m11.chips[0] === 'CCO' && m11.vis === 1 && m11.status.indexOf('显示 1 / 2') >= 0, m11);
     await page.evaluate(() => window.__isomerFilter.set({ custom: [], groups: [], types: [], countRaw: '', mode: 'all' }));
 
-    // ============ N 半键基团（- 标记开放连接点，2026-11-28） ============
+    // ============ N 连接点占位 R 基团（R 表示开放连接点，可多处、任意位置，2026-12-18） ============
     {
         const nc = await page.evaluate(async () => {
             const C = window.__isomerFilter.compileCustom;
@@ -400,57 +402,72 @@ const { chromium } = require('playwright');
             const anMeo = window.__isomerFilter.analyze('COC');    // 甲醚 CH3-O-CH3
             const anMet = window.__isomerFilter.analyze('C');      // 甲烷（无重原子邻居可挂）
             const out = {};
-            out.c1 = C('-OH');                    // 单 O 半键（宽容回退 OH→[OH]）
-            out.c2 = C('-[CH2]-');                // 桥接 CH2（同一原子 2 个半键）
-            out.c3 = C('CH3-');                   // 末端甲基（宽容回退 CH3→[CH3]）
-            out.c4 = C('-CH2-CH2-');              // 链接子（两端各 1 个半键）
-            out.c5 = C('-');
-            out.mEthOH = M(anEth, '-OH');         // O 有子图外重邻居（CH2）✓
-            out.mMeoOH = M(anMeo, '-OH');         // 醚 O 无 H（[OH] hMin=1 不符）✗
-            out.mEthCH2 = M(anEth, '-[CH2]-');    // 乙醇 CH2 两侧各接 CH3/O ✓
-            out.mMeoCH2 = M(anMeo, '-[CH2]-');    // 甲醚无 CH2 ✗
-            out.mEthCH3 = M(anEth, 'CH3-');       // 末端甲基 ✓
-            out.mMeoCH3 = M(anMeo, 'CH3-');       // 醚的 CH3 也是末端 ✓（2/2 语义）
-            out.mMetCH3 = M(anMet, 'CH3-');       // 甲烷 C 无子图外重邻居 ✗
-            out.mEthLinker = M(anEth, '-CH2-CH2-');// 乙醇无两个相邻 CH2 ✗
-            out.bothOpenSingle = (C('-[CH2]-').query.atoms[0].open === 2);
+            out.c1 = C('R-OH');                    // 单 O 连接点（R 不计入查询图）
+            out.c2 = C('R-CH2-R');                 // 桥接 CH2：同一原子两个 R → open 2
+            out.c3 = C('CH3-R');                   // 末端甲基
+            out.c4 = C('R-CH2-CH2-R');             // 链接子（两端各 1 个 R）
+            out.c5 = C('R');
+            out.c6 = C('R-R');
+            out.c7 = C('R1CC1');                   // R 在环内（度 2）非法
+            out.c8 = C('-OH');                     // 旧半键写法已废弃
+            out.c9 = C('ROH');                     // 无连字符等价写法
+            out.c10 = C('[R]-[OH]');               // 方括号 R / 裸 H 归一
+            out.mEthOH = M(anEth, 'R-OH');         // O 有子图外重邻居（CH2）✓
+            out.mMeoOH = M(anMeo, 'R-OH');         // 醚 O 无 H（[OH] hMin=1 不符）✗
+            out.mEthCH2 = M(anEth, 'R-CH2-R');     // 乙醇 CH2 两侧各接 CH3/O ✓
+            out.mMeoCH2 = M(anMeo, 'R-CH2-R');     // 甲醚无 CH2 ✗
+            out.mEthCH3 = M(anEth, 'CH3-R');       // 末端甲基 ✓
+            out.mMeoCH3 = M(anMeo, 'CH3-R');       // 醚的 CH3 也是末端 ✓（2/2 语义）
+            out.mMetCH3 = M(anMet, 'CH3-R');       // 甲烷 C 无子图外重邻居 ✗
+            out.mEthLinker = M(anEth, 'R-CH2-CH2-R'); // 乙醇无两个相邻 CH2 ✗
+            out.bothOpenSingle = (C('R-CH2-R').query.atoms[0].open === 2);
+            out.nC1 = C('R-OH').query.n;
+            out.nC4 = C('R-CH2-CH2-R').query.n;
+            out.c6err = C('R-R').error || '';
+            out.c7err = C('R1CC1').error || '';
+            out.c8err = C('-OH').error || '';
             return out;
         });
-        ok('N1 半键编译：-OH 单半键、-[CH2]- 双半键、CH3- 末端半键、裸 - 报错',
-            nc.c1.ok === true && nc.c1.query.atoms[0].open === 1 && nc.c1.raw === '-OH'
+        ok('N1 R 占位编译：R-OH 单连接点、R-CH2-R 双连接点、CH3-R 末端、R-CH2-CH2-R 链接子（R 不计入查询图）',
+            nc.c1.ok === true && nc.c1.query.atoms[0].open === 1 && nc.c1.raw === 'R-OH' && nc.nC1 === 1
             && nc.bothOpenSingle === true
             && nc.c3.ok === true && nc.c3.query.atoms[nc.c3.query.n - 1].open === 1
-            && nc.c4.ok === true && nc.c4.query.atoms[0].open === 1 && nc.c4.query.atoms[nc.c4.query.n - 1].open === 1
-            && nc.c5.ok === false, nc);
-        ok('N2 半键匹配：-OH 只挂被取代的 O、-[CH2]- 桥接、CH3- 末端',
+            && nc.c4.ok === true && nc.c4.query.atoms[0].open === 1 && nc.c4.query.atoms[nc.c4.query.n - 1].open === 1 && nc.nC4 === 2
+            && nc.c9.ok === true && nc.c9.query.atoms[0].open === 1
+            && nc.c10.ok === true && nc.c10.query.atoms[0].open === 1, nc);
+        ok('N1b R 占位非法输入：裸 R / R-R / 环内 R / 旧半键 -OH 均报错并提示用 R',
+            nc.c5.ok === false && nc.c6.ok === false && nc.c7.ok === false && nc.c8.ok === false
+            && nc.c6err.indexOf('不能直接相连') >= 0 && nc.c7err.indexOf('端基') >= 0
+            && nc.c8err.indexOf('R') >= 0, { c5: nc.c5, c6: nc.c6, c7: nc.c7, c8: nc.c8 });
+        ok('N2 R 占位匹配：R-OH 只挂被取代的 O、R-CH2-R 桥接、CH3-R 末端',
             nc.mEthOH === true && nc.mMeoOH === false
             && nc.mEthCH2 === true && nc.mMeoCH2 === false
             && nc.mEthCH3 === true && nc.mMeoCH3 === true
             && nc.mMetCH3 === false && nc.mEthLinker === false, nc);
 
-        // 真实筛选流：C2H6O 面板 + 半键条件
+        // 真实筛选流：C2H6O 面板 + R 条件
         await page.evaluate(async () => {
             const res = await window.__fetchFormulaIsomers('C2H6O');
             window.__showIsomerPanel('C2H6O', res.items, {});
         });
         await page.waitForTimeout(300);
         const n3 = await page.evaluate(() => {
-            window.__isomerFilter.set({ custom: ['-OH'], groups: [], types: [], countRaw: '', mode: 'all' });
+            window.__isomerFilter.set({ custom: ['R-OH'], groups: [], types: [], countRaw: '', mode: 'all' });
             const st = window.__isomerFilter.state();
             const vis = Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length;
             const chip = (document.querySelector('#isomer-tray-chips .isof-sel[data-kind="c"] .isof-sel-name') || {}).textContent;
             return { custom: st.custom.slice(), vis, chip, status: document.getElementById('isomer-filter-status').textContent };
         });
-        ok('N3 真实筛选：-OH 芯片保留半键标记、仅乙醇命中 1/2',
-            n3.custom[0] === '-OH' && n3.chip === '-OH' && n3.vis === 1 && n3.status.indexOf('显示 1 / 2') >= 0, n3);
+        ok('N3 真实筛选：R-OH 芯片保留 R 标记、仅乙醇命中 1/2',
+            n3.custom[0] === 'R-OH' && n3.chip === 'R-OH' && n3.vis === 1 && n3.status.indexOf('显示 1 / 2') >= 0, n3);
         const n4 = await page.evaluate(() => {
-            window.__isomerFilter.set({ custom: ['CH3-'], groups: [], types: [], countRaw: '', mode: 'all' });
+            window.__isomerFilter.set({ custom: ['CH3-R'], groups: [], types: [], countRaw: '', mode: 'all' });
             const st = window.__isomerFilter.state();
             const vis = Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length;
             return { custom: st.custom.slice(), vis };
         });
-        ok('N4 CH3- 命中两个异构体（各有末端甲基）2/2',
-            n4.custom[0] === 'CH3-' && n4.vis === 2, n4);
+        ok('N4 CH3-R 命中两个异构体（各有末端甲基）2/2',
+            n4.custom[0] === 'CH3-R' && n4.vis === 2, n4);
         await page.evaluate(() => window.__isomerFilter.set({ custom: [], groups: [], types: [], countRaw: '', mode: 'all' }));
     }
 
@@ -501,10 +518,10 @@ const { chromium } = require('playwright');
         mc3.state.custom.length === 0 && Object.keys(mc3.state.customCounts).length === 0
         && mc3.tray === 0 && mc3.vis === 2, mc3);
 
-    // 半键 -OH 计数（set 路径 + 输入框回填）
+    // R-OH 计数（set 路径 + 输入框回填）
     const mc4 = await page.evaluate(() => {
-        window.__isomerFilter.set({ custom: ['-OH'], customCounts: { '-OH': '2' }, groups: [], types: [], countRaw: '', mode: 'all' });
-        const chip = document.querySelector('#isomer-tray-chips .isof-sel[data-kind="c"][data-key="-OH"]');
+        window.__isomerFilter.set({ custom: ['R-OH'], customCounts: { 'R-OH': '2' }, groups: [], types: [], countRaw: '', mode: 'all' });
+        const chip = document.querySelector('#isomer-tray-chips .isof-sel[data-kind="c"][data-key="R-OH"]');
         const inp = chip ? chip.querySelector('.isof-sel-qty') : null;
         return {
             state: window.__isomerFilter.state(),
@@ -513,17 +530,17 @@ const { chromium } = require('playwright');
             chip: chip ? chip.querySelector('.isof-sel-name').textContent : null
         };
     });
-    ok('M13e 半键 -OH 数量 2 → 0/2、输入框回填 2、chip 显示 -OH',
-        mc4.state.customCounts['-OH'] === '2' && mc4.val === '2'
-        && mc4.vis === 0 && mc4.chip === '-OH', mc4);
+    ok('M13e R-OH 数量 2 → 0/2、输入框回填 2、chip 显示 R-OH',
+        mc4.state.customCounts['R-OH'] === '2' && mc4.val === '2'
+        && mc4.vis === 0 && mc4.chip === 'R-OH', mc4);
     const mc5 = await page.evaluate(() => {
-        window.__isomerFilter.set({ custom: ['-OH'], customCounts: { '-OH': '1' }, groups: [], types: [], countRaw: '', mode: 'all' });
+        window.__isomerFilter.set({ custom: ['R-OH'], customCounts: { 'R-OH': '1' }, groups: [], types: [], countRaw: '', mode: 'all' });
         return {
             vis: Array.from(document.querySelectorAll('#isomer-list label')).filter(r => r.style.display !== 'none').length,
             status: document.getElementById('isomer-filter-status').textContent
         };
     });
-    ok('M13f 半键 -OH 数量 1 → 1/2（仅乙醇）', mc5.vis === 1 && mc5.status.indexOf('显示 1 / 2') >= 0, mc5);
+    ok('M13f R-OH 数量 1 → 1/2（仅乙醇）', mc5.vis === 1 && mc5.status.indexOf('显示 1 / 2') >= 0, mc5);
     await page.evaluate(() => window.__isomerFilter.reset());
 
     // ============ M12 手机 375×667：小键盘不超屏、键位可点 ============
