@@ -960,6 +960,7 @@
             visibility: hidden;
             transition: transform 190ms cubic-bezier(0.2, 0.7, 0.2, 1), visibility 190ms;
         }
+        #input-panel.no-anim { transition: none !important; }
         #input-panel.open { transform: translateX(0); visibility: visible; }
         .drawer-head {
             flex: 0 0 auto;
@@ -1877,6 +1878,24 @@
             color: var(--muted);
             font-size: var(--fs-xs);
             line-height: 16px;
+        }
+        /* 数据来源徽标（2026-12-21）：PubChem / ChEMBL / EPA CompTox 三源合并后标注每行来源。 */
+        .isomer-row .iso-source {
+            flex: 0 0 auto;
+            padding: 0 6px;
+            border: 1px solid rgba(110, 170, 255, 0.38);
+            border-radius: var(--r-chip);
+            color: #9fc3ff;
+            font-size: var(--fs-xs);
+            line-height: 16px;
+        }
+        .isomer-row .iso-source[data-source="chembl"] {
+            border-color: rgba(120, 210, 160, 0.4);
+            color: #8fd6a8;
+        }
+        .isomer-row .iso-source[data-source="comptox"] {
+            border-color: rgba(190, 160, 255, 0.4);
+            color: #c4a8ff;
         }
         .isomer-row .isof-tags {
             margin-top: 2px;
@@ -4082,8 +4101,11 @@
         }
 
         // 检测苯环（6个碳原子组成的环，所有键为芳香键）
-        function detectBenzeneRing(atoms) {
-            const allCarbons = atomsGroup.children.filter(a => a.userData?.atomType === 'C');
+        function detectBenzeneRing(atoms, excludeSet) {
+            // 并排生成（keepExisting）时旧分子的原子通过 excludeSet 排除：旧苯环不能被
+            // 新分子的优化重新排列（旧实现只看 atomsGroup 全局，会抓走旧分子 6 个芳香碳）。
+            const inExcl = (a) => !!(excludeSet && excludeSet.has(a));
+            const allCarbons = atomsGroup.children.filter(a => a.userData?.atomType === 'C' && !inExcl(a));
             // 快速路径：显式标记为芳香键的六元环
             const candidate = allCarbons.filter(carbon => {
                 const aromaticNeighbors = getBondsForAtom(carbon)
@@ -4116,6 +4138,7 @@
                 const rings = findAllRings();
                 for (const ring of rings) {
                     if (ring.length !== 6 && ring.length !== 5) continue;
+                    if (ring.some(inExcl)) continue;
                     if (!ring.every(a => a.userData?.isAtom)) continue;
                     if (!ring.every(a => atomTypes[a.userData.atomType]?.hybridizable)) continue;
                     const pi = computeRingPiElectrons(ring);
@@ -4653,7 +4676,14 @@
                     // 折叠（绕单键扭转）成为自洽不动点（实测 butadiene C-C-C 61.9°）。
                     let singleSp2Idx = -1;
                     try {
-                        if (ringNeighborIdx < 0) {
+                        const isChainSp2 = !!(atom.userData && atom.userData.__sp2Chain);
+                        // 链式 sp2（含偶氮 N=N 两端、苯乙烯 αC 等）的模板轴 x 来自
+                        // __sp2Axis（传播块规则：先共享单键的链 sp2 邻居，否则最高键级
+                        // 邻居），锚定邻居必须用同一规则，不能按"环邻居优先"——
+                        // 否则 CN=Nc1ccccc1 的 N3（环 C 邻居 + N=N）会把环 C 强行放到
+                        // 沿 N2 的 0° 槽、把 N2 挤到 120° 外，双键被角度阶段每轮压短
+                        // （1.235→0.52、CNN→180°、NNC→0°）。
+                        if (ringNeighborIdx < 0 || isChainSp2) {
                             for (let i = 0; i < neighbors.length; i++) {
                                 const o = (bondOrders && bondOrders[i]) || 1;
                                 if (o <= 1.25) {
@@ -4682,7 +4712,8 @@
                     } catch (e) {
                         try { window.__GID_ERR = window.__GID_ERR || []; window.__GID_ERR.push(String(e && e.message)); } catch (e2) {}
                     }
-                    if (ringNeighborIdx >= 0 && !isAtomInAromaticRing(atom)) {
+                    const isChainSp2b = !!(atom.userData && atom.userData.__sp2Chain);
+                    if (!isChainSp2b && ringNeighborIdx >= 0 && !isAtomInAromaticRing(atom)) {
                         preferredIdx = ringNeighborIdx;
                     } else if (singleSp2Idx >= 0) {
                         preferredIdx = singleSp2Idx;
@@ -4859,11 +4890,28 @@
                 ];
                 let reference = new THREE.Vector3(0, 1, 0);
                 let anchorIdx = -1;
+                let anchorScore = -Infinity;
                 for (let i = 0; i < neighbors.length; i++) {
                     const n = neighbors[i];
                     const bo = bondOrders?.[i] || 1;
                     const isCarbonNeighbor = n.userData?.atomType === 'C';
-                    if (isCarbonNeighbor && (anchorIdx === -1 || (bondOrders?.[anchorIdx] || 1) < bo)) anchorIdx = i;
+                    if (!isCarbonNeighbor) continue;
+                    let score = bo * 10;
+                    try {
+                        const nbs = getBondsForAtom(n);
+                        let hasMult = false, hasArom = false, heavyDeg = 0;
+                        for (const nb of nbs) {
+                            if (nb.type >= 1.4) hasMult = true;
+                            if (nb.type === 1.5) hasArom = true;
+                            const other = nb.atomA === n ? nb.atomB : nb.atomA;
+                            if (other && other.userData?.atomType !== 'H') heavyDeg++;
+                        }
+                        if (hasMult) score += 8;
+                        if (hasArom) score += 4;
+                        if (isAtomInAnyRing(n)) score += 6;
+                        score += Math.min(heavyDeg, 4) * 1.5;
+                    } catch (eAnchorScore) {}
+                    if (anchorIdx === -1 || score > anchorScore) { anchorIdx = i; anchorScore = score; }
                 }
                 if (anchorIdx === -1 && neighbors.length > 0) anchorIdx = 0;
                 // 锚定方向缓存：优化迭代中几何不断变化，若每轮都用当前邻居方向重建模板，
@@ -5087,6 +5135,56 @@
                 if (best >= 0) assignedDomain[best] = true;
             }
 
+            // sp3 绕锚轴方位角连续对齐（2026-12，修复偶氮 CCN=NCC 类发散）：
+            // baseDirs[1..3] 的方位角原先固定在世界投影 (u,v) 基底的 0°/120°/240°，
+            // 手性分支只在三种离散循环旋转里选最省力映射，仍残留最多 60° 方位偏差。
+            // 对 sp2 邻居（如偶氮 N=N 两端）而言，这会给它施加沿链轴的虚假扭矩：
+            // 两端 sp3 端基的残留偏差方向相反 → N=N 平面每轮被反向扭转，传播块
+            // 法线越过 90° 翻转发散（CCN=NCC 实测二面角 9°→-131°、NN 1.24→1.33）。
+            // 做法：求每个已映射非锚定邻居「当前方位 − 槽位方位」的圆均值 δ，绕锚轴
+            // 整体旋转 baseDirs[1..3]（锥角 109.47° 与循环次序不变 → 手性、理想键角
+            // 不受影响），让模板方位连续贴合当前几何，消除虚假绕轴扭矩。
+            if (hyb === 'sp3' && num === 4 && baseDirs.length === 4 && anchorForcedIdx >= 0) {
+                try {
+                    const axis = baseDirs[0].clone().normalize();
+                    let cu = new THREE.Vector3(1, 0, 0);
+                    if (Math.abs(axis.x) > 0.9) cu = new THREE.Vector3(0, 1, 0);
+                    cu.sub(axis.clone().multiplyScalar(cu.dot(axis))).normalize();
+                    const cv = axis.clone().cross(cu).normalize();
+                    const wrapPi = (x) => {
+                        while (x > Math.PI) x -= 2 * Math.PI;
+                        while (x < -Math.PI) x += 2 * Math.PI;
+                        return x;
+                    };
+                    let sumSin = 0, sumCos = 0, cnt = 0;
+                    for (let i = 0; i < num; i++) {
+                        const di = mapping[i];
+                        if (di <= 0) continue;
+                        const cur = currDirs[i];
+                        const cProj = cur.clone().sub(axis.clone().multiplyScalar(cur.dot(axis)));
+                        const tDir = baseDirs[di];
+                        const tProj = tDir.clone().sub(axis.clone().multiplyScalar(tDir.dot(axis)));
+                        if (cProj.lengthSq() < 1e-12 || tProj.lengthSq() < 1e-12) continue;
+                        cProj.normalize(); tProj.normalize();
+                        const angCur = Math.atan2(cProj.dot(cv), cProj.dot(cu));
+                        const angSlot = Math.atan2(tProj.dot(cv), tProj.dot(cu));
+                        const diff = wrapPi(angCur - angSlot);
+                        sumSin += Math.sin(diff);
+                        sumCos += Math.cos(diff);
+                        cnt++;
+                    }
+                    if (cnt > 0) {
+                        const delta = Math.atan2(sumSin, sumCos);
+                        if (Math.abs(delta) > 1e-4) {
+                            const q = new THREE.Quaternion().setFromAxisAngle(axis, delta);
+                            for (let di = 1; di < baseDirs.length; di++) {
+                                baseDirs[di] = baseDirs[di].clone().applyQuaternion(q).normalize();
+                            }
+                        }
+                    }
+                } catch (eSp3Az) {}
+            }
+
             // 构造按邻居顺序的键理想方向数组
             const bondDirs = new Array(num).fill(null);
             for (let i = 0; i < num; i++) {
@@ -5192,7 +5290,11 @@
         function optimizeAllAtoms(opts) {
             try {
             const optOpts = opts || {};
-            const atoms = atomsGroup.children.filter(child => child.userData?.isAtom && atomTypes[child.userData.atomType]?.hybridizable);
+            // 并排生成（keepExisting）旧分子隔离：exclude 中的原子（旧分子）不参与
+            // 优化/键长调整/质心回正/环排列/收敛检查，避免新分子优化时把旧分子挪坏。
+            const excludeSet = optOpts.exclude || null;
+            const isExcluded = (a) => !!(excludeSet && excludeSet.has(a));
+            const atoms = atomsGroup.children.filter(child => child.userData?.isAtom && atomTypes[child.userData.atomType]?.hybridizable && !isExcluded(child));
             if (atoms.length === 0) {
                 showToast('没有可优化的原子', 1500);
                 return;
@@ -5203,7 +5305,7 @@
             // 锚点——不参与环排列 / 角度切向位移 / 键长位移，收尾时按快照原位恢复。
             // 否则稠合大环的逐原子模板互相冲突，会把核拉散（实测 77 原子跑 36s，
             // Fe 被甩到 14-23Å）。取代基（甲基/乙烯基/丙酸）仍正常优化。
-            const rigidCore = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.__porphCore === true);
+            const rigidCore = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.__porphCore === true && !isExcluded(c));
             const rigidSet = new Set(rigidCore);
             // 快照 = 模板理想几何（__rigidHome）按当前核心质心平移，而不是当前坐标：
             // 扰动/拖动把核弄歪后，一次优化即可恢复理想形状（纯平移偏移被保留，
@@ -5232,7 +5334,7 @@
             // 注意：排列后不能直接 return——带取代基的芳香分子（phenol 的 O、
             // benzoicAcid 的 COOH、aniline 的 N 等）仍需后续键角/键长优化，
             // 否则取代基键长停留在扰动值（1.1-2.2）且 C-X 角度失真。
-            const benzeneRingRaw = detectBenzeneRing(atoms);
+            const benzeneRingRaw = detectBenzeneRing(atoms, excludeSet);
             // 卟啉核内的芳香五元环不能走通用排列（会把环搬离 meso 桥）
             const benzeneRing = (benzeneRingRaw && benzeneRingRaw.some(isRigidAtom)) ? null : benzeneRingRaw;
             if (benzeneRing) {
@@ -5244,7 +5346,8 @@
                 // 继续走普通优化循环（六边形内角 120° 恰为 sp2 理想角，环不会被破坏）
             }
 
-            const allRings = findAllRings();
+            const allRingsRaw = findAllRings();
+            const allRings = excludeSet ? allRingsRaw.filter(r => !r.some(isExcluded)) : allRingsRaw;
             const hasRingStructure = allRings.length > 0;
             if (hasRingStructure) showToast(`检测到环状结构，使用保守角度优化`, 2000);
             else showToast(`正在全局同步优化 ${atoms.length} 个原子...`, 1500);
@@ -5446,7 +5549,38 @@
                             const d0 = cNbs[0].position.clone().sub(a.position).normalize();
                             const d1 = cNbs[1].position.clone().sub(a.position).normalize();
                             let n = d0.clone().cross(d1);
-                            if (n.lengthSq() < 1e-9) n = new THREE.Vector3(0, 1, 0);
+                            if (n.lengthSq() < 1e-6) {
+                                // 线性链（如初始 180° 的 C-N=N-C）：叉积退化，法线不唯一。
+                                // 回退法线必须垂直于链轴，且应与相邻原子的实际局部平面一致
+                                // ——从相邻原子的其它邻居构造平面法线（N3 侧 C2-C1、N4 侧
+                                // C5-C6）。旧实现用 d0×世界轴，会给出与初始分子平面相差 90°
+                                // 的任意法线 → sp2 模板把端基拉出原始平面（CCN=NCC 实测 C2
+                                // 每轮横移，初始平面被破坏后逐步发散）。只在找不到任何非共线
+                                // 邻接时退回世界轴叉积。
+                                let fallback = null;
+                                for (let bi = 0; bi < cNbs.length && !fallback; bi++) {
+                                    const nbAtom = cNbs[bi];
+                                    const axisNb = nbAtom.position.clone().sub(a.position);
+                                    if (axisNb.lengthSq() < 1e-9) continue;
+                                    for (const bb2 of getBondsForAtom(nbAtom)) {
+                                        const cAtom = bb2.atomA === nbAtom ? bb2.atomB : bb2.atomA;
+                                        if (cAtom === a) continue;
+                                        const v2 = cAtom.position.clone().sub(nbAtom.position);
+                                        if (v2.lengthSq() < 1e-9) continue;
+                                        const cand = axisNb.clone().cross(v2);
+                                        if (cand.lengthSq() > 1e-6) { fallback = cand; break; }
+                                    }
+                                }
+                                if (fallback) {
+                                    n = fallback;
+                                } else {
+                                    const tmp = Math.abs(d0.x) < 0.9
+                                        ? new THREE.Vector3(1, 0, 0)
+                                        : new THREE.Vector3(0, 1, 0);
+                                    n = d0.clone().cross(tmp);
+                                    if (n.lengthSq() < 1e-9) n = d0.clone().cross(new THREE.Vector3(0, 0, 1));
+                                }
+                            }
                             norms.set(a, n.normalize());
                         }
                         for (let sweep = 0; sweep < 3; sweep++) {
@@ -5769,6 +5903,7 @@ const perm = Array.from({ length: idealDirs.length }, (_, i) => i);
                     for (const bond of bonds) {
                         if (bond.coordination) continue;   // 配位键长度由模板固定（Fe–N 2.05Å，非共价键长）
                         const { atomA, atomB } = bond;
+                        if (isExcluded(atomA) || isExcluded(atomB)) continue;   // keepExisting：旧分子键长不参与调整
                         const targetLen = getTargetBondLength(atomA, atomB);
                         const currentLen = atomA.position.distanceTo(atomB.position);
                         if (Math.abs(currentLen - targetLen) < 0.005) continue;
@@ -5882,7 +6017,7 @@ const perm = Array.from({ length: idealDirs.length }, (_, i) => i);
                 if ((iter + 1) % 20 === 0) {
                     try {
                         let worst = 0;
-                        const allA = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.atomType !== 'H');
+                        const allA = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.atomType !== 'H' && !isExcluded(c));
                         for (const a of allA) {
                             if (isRigidAtom(a)) continue;   // 刚性卟啉核的 std 不适用通用理想角
                             if (getBondsForAtom(a).length < 2) continue;
@@ -5912,7 +6047,7 @@ const perm = Array.from({ length: idealDirs.length }, (_, i) => i);
             // 160 轮后质心被推到 z≈-9.4、bbox -20.3~+12）。纯平移不影响键长/角度/
             // 环检测/共面约束，只保证分子落在坐标系中心。
             try {
-                const atomsAll = atomsGroup.children.filter(c => c.userData?.isAtom);
+                const atomsAll = atomsGroup.children.filter(c => c.userData?.isAtom && !isExcluded(c));
                 let cx = 0, cy = 0, cz = 0, cnt = 0;
                 for (const a of atomsAll) { cx += a.position.x; cy += a.position.y; cz += a.position.z; cnt++; }
                 if (cnt > 0) { cx /= cnt; cy /= cnt; cz /= cnt; }
@@ -8286,7 +8421,7 @@ isOptimizing = false;
             }
             if (HYDROGENATE_AUTO) {
                 try {
-                    const n = addMissingHydrogens();
+                    const n = addMissingHydrogens(o);
                     if (n > 0) showToast(`自动补氢：${n} 个`, 1400);
                 } catch (e) { showToast('补氢失败: ' + e, 2500); }
             }
@@ -9253,7 +9388,11 @@ isOptimizing = false;
         function addMissingHydrogens(opts) {
             const forcedH = (opts && opts.forcedH) || null;
             const avoidClash = !!(opts && opts.avoidClash);
-            const heavy = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.atomType !== 'H');
+            // 并排生成（keepExisting）：exclude 里的旧分子重原子不补氢（旧的 addMissingHydrogens
+            // 全量遍历 atomsGroup 会把已有旧分子也补满 H —— CO 被补成 CH3OH）。
+            const exclSet = (opts && opts.exclude) || null;
+            let heavy = atomsGroup.children.filter(c => c.userData?.isAtom && c.userData.atomType !== 'H');
+            if (exclSet) heavy = heavy.filter(a => !exclSet.has(a));
             // 稀疏大结构补 H 时不建标签/光晕（与生成期 _sparseAtomVisuals 语义一致）：
             // 血红蛋白补 5000+ H 若逐个建 CSS2D 标签会慢一个数量级。
             const prevSparse = _sparseAtomVisuals;
@@ -10292,9 +10431,15 @@ isOptimizing = false;
                 // （苯环正向 "1-2-3-4-5-6"、反向 "2-3-4-5-6-1" → 同一环被计两次，
                 //   状态条显示「2 环」、检查器重复两行。2026-10-27 修复。）
                 const rotRev = [rot[0]].concat(rot.slice(1).reverse());
-                const s1 = rot.join('-');
-                const s2 = rotRev.join('-');
-                return s1 < s2 ? s1 : s2;
+                // 按数值逐项比较正/反方向（2026-12-27）：旧实现 join 成字符串后按字典序比较，
+                // 数字位数不同会翻转优选方向（如 "6-17-…" < "6-7-…"，而 id 整体 +37 后
+                // "43-44-…" < "43-54-…"）→ 同一分子在 id 跨过位数边界后环原子顺序/法线
+                // 方向翻转，共面收尾旋转方向随之改变，造成首跑正常、后续跑几何突变。
+                let useRev = false;
+                for (let i = 1; i < rot.length; i++) {
+                    if (rotRev[i] !== rot[i]) { useRev = rotRev[i] < rot[i]; break; }
+                }
+                return (useRev ? rotRev : rot).join('-');
             }
 
             // DFS 枚举，由每个起点 s 发起，要求路径中的节点索引始终 > s（避免重复）
@@ -10834,12 +10979,17 @@ isOptimizing = false;
                 if (n.length() < 1e-6) n = new THREE.Vector3(0, 1, 0); else n.normalize();
                 return n;
             }
-            const ringOf = new Map();   // 环原子 → 环法线
+            const ringOf = new Map();   // 环原子 → true（成员判定；法线每轮实时重算）
             const ringIdx = new Map();  // 环原子 → rings 下标
             rings.forEach((r, ri) => {
-                const nrm = planeNormal(r.atoms);
-                r.atoms.forEach(a => { ringOf.set(a, nrm); ringIdx.set(a, ri); });
+                r.atoms.forEach(a => { ringOf.set(a, true); ringIdx.set(a, ri); });
             });
+            // 环法线必须按当前坐标实时重算：环被刚体旋转后旧法线失效（联苯/偶氮二苯
+            // 两侧环都会转，用初始缓存法线会让迭代朝错误目标反复转、永不共面）。
+            function ringNormalOf(atom) {
+                const ri = ringIdx.get(atom);
+                return ri === undefined ? null : planeNormal(rings[ri].atoms);
+            }
             function hasPlane(a) {
                 if (ringOf.has(a)) return true;
                 return getBondsForAtom(a).some(bb => bb.type >= 1.9);
@@ -10850,6 +11000,33 @@ isOptimizing = false;
                     if (x !== excl && bb.type >= 1.9) return x;
                 }
                 return null;
+            }
+            // 切开桥键 base—rot 后 rot 侧的完整连通块（含环、取代基、H、延伸链）。
+            // 作用：桥侧旋转必须是刚体旋转——旧实现只旋转 rot 的直接邻居(+H叶) 或只转
+            // rot 所在环原子，对「环—N=N—环」偶氮桥、带取代基的联苯等长桥会把远端留在
+            // 原地，反复迭代拉断桥键（实测偶氮二苯 6–7 被拉成 4.04Å、苯环 H 键被拉长）。
+            // 若该单键位于环内（去掉它仍能从别的路径回到 base），旋转会断环 → 返回 null 跳过。
+            function bridgeSide(base, rot) {
+                const side = [];
+                const seen = new Set();
+                seen.add(base);
+                const stack = [rot];
+                let closesCycle = false;
+                while (stack.length) {
+                    const cur = stack.pop();
+                    if (seen.has(cur)) continue;
+                    seen.add(cur);
+                    side.push(cur);
+                    for (const bb of getBondsForAtom(cur)) {
+                        const nb = bb.atomA === cur ? bb.atomB : bb.atomA;
+                        if (nb === base) {
+                            if (cur !== rot) closesCycle = true;
+                            continue;
+                        }
+                        if (!seen.has(nb)) stack.push(nb);
+                    }
+                }
+                return closesCycle ? null : side;
             }
             // 预枚举全部候选桥：两端重原子、皆带 sp2 平面、单键
             const candidateBonds = [];
@@ -10875,7 +11052,7 @@ isOptimizing = false;
                 else if (ringOf.has(fv) && !ringOf.has(fu)) { fbase = fv; frot = fu; }
                 else continue;
                 if (!ringOf.has(fbase)) continue;
-                const fNormal = ringOf.get(fbase);
+                const fNormal = ringNormalOf(fbase);
                 const freldir = frot.position.clone().sub(fbase.position);
                 const dev = freldir.dot(fNormal);
                 if (Math.abs(dev) < 0.02) continue;
@@ -10887,25 +11064,12 @@ isOptimizing = false;
                 const cosA = Math.sqrt(Math.max(0, fLen * fLen - dev * dev)) / fLen;
                 const ftheta = Math.atan2(Math.abs(dev) / fLen, cosA) * (dev > 0 ? -1 : 1);
                 if (Math.abs(ftheta) < 0.01) continue;
-const fSide = new Set();
-                fSide.add(frot);   // 关键：rot 本体必须一起压平，否则只转邻居无效
-                for (const bb of getBondsForAtom(frot)) {
-                    const x = bb.atomA === frot ? bb.atomB : bb.atomA;
-                    if (x === fbase) continue;
-                    fSide.add(x);
-                }
-                const fleaves = [];
-                for (const x of fSide) {
-                    for (const bb2 of getBondsForAtom(x)) {
-                        const y = bb2.atomA === x ? bb2.atomB : bb2.atomA;
-                        if (y === frot || fSide.has(y)) continue;
-                        if (y.userData && y.userData.atomType === 'H') fleaves.push(y);
-                    }
-                }
-                for (const y of fleaves) fSide.add(y);
+                const fSide = bridgeSide(fbase, frot);
+                if (!fSide) continue;
+                const fPivot = fbase.position.clone();
                 for (const a of fSide) {
-                    const rv = a.position.clone().sub(fbase.position);
-                    a.position.copy(fbase.position.clone().add(rv.applyAxisAngle(faxis, ftheta)));
+                    const rv = a.position.clone().sub(fPivot);
+                    a.position.copy(fPivot.clone().add(rv.applyAxisAngle(faxis, ftheta)));
                 }
             }
             // 迭代旋转直至收敛
@@ -10922,7 +11086,7 @@ const fSide = new Set();
                         const axis = rot.position.clone().sub(base.position).normalize();
                         let nBase;
                         if (ringOf.has(base)) {
-                            nBase = ringOf.get(base);
+                            nBase = ringNormalOf(base);
                         } else {
                             const pB = doublePartner(base, rot);
                             if (!pB) continue;                       // 两侧均无环：base 必须有双键
@@ -10934,7 +11098,7 @@ const fSide = new Set();
                         let phi = null;
                         if (ringOf.has(rot)) {
                             // rot 侧本身是环：用法线投影对齐
-                            const nRot = ringOf.get(rot);
+                            const nRot = ringNormalOf(rot);
                             const pB = nBase.clone().sub(axis.clone().multiplyScalar(nBase.dot(axis)));
                             const pR = nRot.clone().sub(axis.clone().multiplyScalar(nRot.dot(axis)));
                             if (pB.length() < 1e-6 || pR.length() < 1e-6) continue;  // 法线∥轴：旋转无效
@@ -10952,42 +11116,24 @@ const fSide = new Set();
                             phi = Math.atan2(axis.clone().cross(ref).dot(pw.clone().normalize()), ref.dot(pw.clone().normalize()));
                         }
                         const target = Math.abs(phi) < Math.PI / 2 ? 0 : Math.PI;
-                        const delta = (target - phi) * strength;
+                        // 最短路径角差（2026-12-27）：phi 来自 atan2、目标 0/π，若 phi 在负半轴
+                        // 且 |phi|>π/2，target−phi 会接近 ±2π；直接乘 strength 会把「几乎共面的
+                        // 0.3rad 修正」变成反向大翻转。环法线方向随环原子枚举方向翻转，
+                        // 必须把差值归一化到 (−π, π] 后再阻尼。
+                        let dPhi = target - phi;
+                        while (dPhi > Math.PI) dPhi -= Math.PI * 2;
+                        while (dPhi < -Math.PI) dPhi += Math.PI * 2;
+                        const delta = dPhi * strength;
                         if (Math.abs(delta) < 0.015) continue;
+                        const rotSide = bridgeSide(base, rot);
+                        if (!rotSide) continue;
                         moved = true;
-                        // 旋转 rot 侧：
-                        if (ringOf.has(rot)) {
-                            // 整环刚体旋转（含环 H）
-                            for (const a of rings[ringIdx.get(rot)].atoms) {
-                                const rv = a.position.clone().sub(rot.position);
-                                a.position.copy(rot.position.clone().add(rv.clone().applyAxisAngle(axis, delta)));
-                            }
-                        } else {
-                            // 该侧原子全部邻居（含 H 与下一段烯碳）
-                            const rotSet = new Set();
-                            for (const bb of getBondsForAtom(rot)) {
-                                const x = bb.atomA === rot ? bb.atomB : bb.atomA;
-                                if (x === base) continue;
-                                rotSet.add(x);
-                            }
-                            // 一级叶原子（邻居的 H，如 -COOH 中 O 上的 H、烯碳上的 H）：
-                            // 若只旋转 rot 的直接邻居，H 原地不动，O–H/C–H 键会被
-                            // 反复拉长（实测 benzoicAcid O–H 被拉到 1.94 ≈ 删除阈值
-                            // 1.96、C–O–H 75°；环–C–C=O 被迫偏到 115.5°）。
-                            // 只扩一级（H 只能是叶），不拖入更远的分子主体。
-                            const leaves = [];
-                            for (const x of rotSet) {
-                                for (const bb2 of getBondsForAtom(x)) {
-                                    const y = bb2.atomA === x ? bb2.atomB : bb2.atomA;
-                                    if (y === rot || rotSet.has(y)) continue;
-                                    if (y.userData && y.userData.atomType === 'H') leaves.push(y);
-                                }
-                            }
-                            for (const y of leaves) rotSet.add(y);
-                            for (const a of rotSet) {
-                                const rv = a.position.clone().sub(rot.position);
-                                a.position.copy(rot.position.clone().add(rv.clone().applyAxisAngle(axis, delta)));
-                            }
+                        // 旋转 rot 侧完整连通块（刚体，绕桥轴；键长/键角严格保持）：
+                        // 环-环（联苯）、环—N=N—环（偶氮二苯）、末端乙烯基/羧基/羰基均适用。
+                        const pivotPos = rot.position.clone();
+                        for (const a of rotSide) {
+                            const rv = a.position.clone().sub(pivotPos);
+                            a.position.copy(pivotPos.clone().add(rv.applyAxisAngle(axis, delta)));
                         }
                     } catch (e) {}
                 }
@@ -11605,41 +11751,73 @@ const fSide = new Set();
             const isLarge = heavyCount > LARGE_MOL_THRESHOLD;
             const keepExisting = !!(opts && opts.keepExisting);
             // 多分子共存（异构体并排）：keepExisting 时不清场，下一个分子向右平移
-            // 避开已存在分子的包围盒。生成新分子前记录旧原子数，生成后平移新原子。
-            const prevCount = atomsGroup.children.filter(c => c.userData && c.userData.isAtom).length;
+            // 避开已存在分子的包围盒。生成新分子前记录旧原子集合，生成后只平移新原子。
+            const oldAtomSet = new Set(atomsGroup.children.filter(c => c.userData && c.userData.isAtom));
+            const prevCount = oldAtomSet.size;
+            // 并排生成：旧分子坐标快照。补氢/优化全部带 exclude 隔离旧分子，收尾再按
+            // 快照复原（芳香环平面化 / 共轭桥共面等全局收尾仍可能挪动旧分子原子）。
+            const oldAtomPositions = new Map();
+            if (keepExisting) for (const a of oldAtomSet) oldAtomPositions.set(a, a.position.clone());
             // 质量闸门回滚基线：生成前先拍快照（keepExisting 只记录不拦截，无需快照）
             const preSnap = keepExisting ? null : snapshotMoleculeState();
             historySuppress++;   // 撤销/恢复：整段生成（清场 + 放置 + 补氢优化）合并为一条记录
             try {
             generateFromSpec(spec, { keepExisting });
+            // 记录本轮新生成的重原子/显式原子（补氢前），补氢后据此按连通性归属新分子
+            //（旧分子若原本缺 H，补氢给它的 H 不能跟着新分子一起右移）。
+            const newHeavySet = new Set(atomsGroup.children.filter(c => c.userData && c.userData.isAtom && !oldAtomSet.has(c)));
             // SMILES 生成语义总是补氢（不依赖用户 UI 开关）：临时置位后调用公共入口，随后恢复
             const prevHydro = HYDROGENATE_AUTO;
+            // 并排生成：新分子补氢/优化必须只作用于新原子（否则旧分子也被补氢成 CH3OH、
+            // 旧键几何被重优化拉扯）。isolateOld 传进 addMissingHydrogens / optimizeAllAtoms。
+            const isolateOld = (keepExisting && oldAtomSet.size > 0) ? oldAtomSet : null;
             HYDROGENATE_AUTO = true;
             try {
                 if (isLarge) {
                     // 大分子：补氢后只跑很短的时间预算优化（3s / 12 轮），保证可交互，
                     // 同时给用户明确提示几何为近似值（完全跳过优化会留下大量 2Å+ 键）。
                     try {
-                        const added = addMissingHydrogens();
+                        const added = addMissingHydrogens(isolateOld ? { exclude: isolateOld, avoidClash: true } : { avoidClash: true });
                         if (added > 0) showToast(`自动补氢：${added} 个`, 1200);
                     } catch (e) {}
-                    optimizeAllAtoms({ timeBudgetMs: 3000, maxIterations: 12 });
+                    optimizeAllAtoms(isolateOld
+                        ? { timeBudgetMs: 3000, maxIterations: 12, exclude: isolateOld }
+                        : { timeBudgetMs: 3000, maxIterations: 12 });
                     showToast(`分子较大（${heavyCount} 个重原子）：已用粗坐标快速生成，几何为近似值`, 5200);
                 } else {
                     // force：生成流程自己的优化不受「大分子结构保护」拦截
                     //（本地粗坐标必须先优化才有可用的键角，否则质量闸门会误杀）
-                    optimizeAllWithAutoHydrogen({ force: true });
+                    optimizeAllWithAutoHydrogen(isolateOld ? { force: true, exclude: isolateOld, avoidClash: true } : { force: true, avoidClash: true });
                 }
             } finally { HYDROGENATE_AUTO = prevHydro; }
+            // 并排生成：旧分子坐标原样复原（全局收尾步骤可能挪动旧分子原子）
+            if (keepExisting && oldAtomPositions.size) {
+                for (const [a, p] of oldAtomPositions) a.position.copy(p);
+                try { updateBonds(true); } catch (e) {}
+            }
             const atoms = atomsGroup.children.filter(c => c.userData && c.userData.isAtom);
             const atomCount = atoms.length;
-            if (keepExisting && prevCount > 0 && atomCount > prevCount) {
-                const oldAtoms = atoms.slice(0, prevCount);
-                const newAtoms = atoms.slice(prevCount);
+            // 新原子按对象身份 + 连通性识别（不能按 slice(prevCount)）：addMissingHydrogens 会
+            // 给缺 H 的旧原子也补氢，新 H 追加在末尾；按索引切分会把旧分子的 H 也平移走
+            //（旧分子键被拉长到 5Å）；按重原子集合沿键做闭包才能正确归属新分子的 H。
+            const newAtomSet = new Set(newHeavySet);
+            {
+                let grew = true;
+                while (grew) {
+                    grew = false;
+                    for (const b of bonds) {
+                        const a = b.atomA, c = b.atomB;
+                        if (newAtomSet.has(a) && !newAtomSet.has(c) && !oldAtomSet.has(c)) { newAtomSet.add(c); grew = true; }
+                        else if (newAtomSet.has(c) && !newAtomSet.has(a) && !oldAtomSet.has(a)) { newAtomSet.add(a); grew = true; }
+                    }
+                }
+            }
+            const newAtoms = atoms.filter(a => newAtomSet.has(a));
+            if (keepExisting && prevCount > 0 && newAtoms.length) {
                 let maxX = -Infinity;
-                for (const a of oldAtoms) maxX = Math.max(maxX, a.position.x);
+                for (const a of oldAtomSet) if (a.position.x > maxX) maxX = a.position.x;
                 let minX = Infinity;
-                for (const a of newAtoms) minX = Math.min(minX, a.position.x);
+                for (const a of newAtoms) if (a.position.x < minX) minX = a.position.x;
                 const shift = maxX + 4 - minX;
                 if (shift > 0.01) {
                     for (const a of newAtoms) a.position.x += shift;
@@ -11807,11 +11985,10 @@ const fSide = new Set();
             MOLECULE_PRECISE_GEOMETRY = true;
             const meshes = struct.atoms.map(a => createCompleteAtom(a.type, a.pos.clone()));
             for (const b of struct.bonds) addBondBetween(meshes[b[0]], meshes[b[1]], b[2]);
-            aromatize3DRings();
-            updateBonds();
-            refreshLonePairVisuals(true);
             if (keepExisting && prevCount > 0) {
-                // 与 generateFromSmiles keepExisting 相同的右移逻辑：新分子平移到旧分子右缘 +4Å
+                // 与 generateFromSmiles keepExisting 相同的右移逻辑：新分子平移到旧分子右缘 +4Å。
+                // 必须在 updateBonds() 之前平移：否则新旧原子在原点重叠会被距离阈值配对成跨分子键
+                //（并把旧分子的价态算进新分子 / 生成后残留 5Å 长键）。
                 const atoms = atomsGroup.children.filter(c => c.userData && c.userData.isAtom);
                 const oldAtoms = atoms.slice(0, prevCount);
                 const newAtoms = atoms.slice(prevCount);
@@ -11821,9 +11998,11 @@ const fSide = new Set();
                 const shift = maxX + 4 - minX;
                 if (shift > 0.01) {
                     for (const a of newAtoms) a.position.x += shift;
-                    try { updateBonds(true); } catch (e) {}
                 }
             }
+            aromatize3DRings();
+            updateBonds();
+            refreshLonePairVisuals(true);
             fitViewToMolecule();
             return meshes.length;
             } finally {
@@ -14674,9 +14853,37 @@ function smilesToCondensed(smiles) {
         // ?Start=N 永远返回同一批前 N 条 → 旧的分页续检会在同一批上原地打转。这里改为一次性取回
         // 候选列表（MaxRecords=CAP+1）后在本地 slice 分批，彻底去掉 Start 分页。
         const PUBCHEM_REST = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
+        // 多数据源（2026-12-21）：PubChem + ChEMBL + EPA CompTox 三源合并；单源失败仅降级跳过。
+        const CHEMBL_REST = 'https://www.ebi.ac.uk/chembl/api/data';
+        const COMPTOX_REST = 'https://comptox.epa.gov/dashboard-api/ccdapp1';
+        // EPA 的 dashboard-api 在带 Origin 请求时由 Apache 与应用各加一个 `Access-Control-Allow-Origin: *`
+        // （两个同名头），浏览器按 CORS 规范直接拒绝 —— 直连永远 Failed to fetch。实测无 Origin 时是单头，
+        // 所以经公共 CORS 代理转发（代理回单头）。主代理 + 直连兜底（直连在非浏览器/未来 EPA 修复后可用）。
+        const COMPTOX_CORS_PROXY = 'https://cors.redoc.ly/';
         const ISOF_PRESEARCH_THRESHOLD = 400;   // 候选超过此数 → 先筛选再检索
         const ISOF_PRE_PROP = 50;               // 属性分块（限制 URL 长度）
-        const ISOF_PRE_LIST_CAP = 100000;       // 一次性取 CID 列表的上限；超出则仅能扫描前 CAP 个（UI 明确提示）
+        const ISOF_PRE_LIST_CAP = 100000;       // 一次性取候选列表的上限；超出则仅能扫描前 CAP 个（UI 明确提示）
+        const ISOF_CHEMBL_PAGE = 1000;          // ChEMBL 每页条数
+        const ISOF_CHEMBL_MAX_PAGES = 10;       // ChEMBL 分页上限保护（最多 10 页 = 10000 条）
+        const ISOF_SOURCE_CACHE_MS = 60000;     // 探测/抓取共享结果缓存（同分子式短时复用，避免重复慢请求）
+        const _isofSourceCache = new Map();
+
+        function isofErrMsg(e) { return e && e.message ? e.message : String(e); }
+        // 共享 Promise 缓存：成功结果缓存 60s；失败立即移除（下次重试）；附带清理过期项防无限增长。
+        function isofCachedPromise(key, fn) {
+            const now = Date.now();
+            const hit = _isofSourceCache.get(key);
+            if (hit && now - hit.t < ISOF_SOURCE_CACHE_MS) return hit.p;
+            if (hit) _isofSourceCache.delete(key);
+            const rec = { t: now, p: null };
+            rec.p = Promise.resolve().then(fn);
+            _isofSourceCache.set(key, rec);
+            rec.p.catch(() => { if (_isofSourceCache.get(key) === rec) _isofSourceCache.delete(key); });
+            if (_isofSourceCache.size > 60) {
+                _isofSourceCache.forEach((v, k) => { if (now - v.t > ISOF_SOURCE_CACHE_MS) _isofSourceCache.delete(k); });
+            }
+            return rec.p;
+        }
 
         function pubchemSignal(timeoutMs, runSignal) {
             let to = null;
@@ -14709,6 +14916,7 @@ function smilesToCondensed(smiles) {
                     // 4xx（除以 429 限流）是确定性错误，重试无意义
                     if (e && e.status && [429, 500, 502, 503, 504].indexOf(e.status) < 0) throw e;
                     if (opts.signal && opts.signal.aborted) throw e;
+                    if (i === tries - 1) break;   // 最后一次失败后无需再等退避
                     await new Promise(rs => setTimeout(rs, 400 * (i + 1)));
                 }
             }
@@ -14722,10 +14930,10 @@ function smilesToCondensed(smiles) {
             // 两者都要：isoSmiles 用于展示/去重/3D 生成，smiles（拓扑）用于本地分析器与结构简式。
             return PUBCHEM_REST + '/compound/cid/' + cids.join(',') + '/property/MolecularFormula,ConnectivitySMILES,SMILES,IUPACName/JSON';
         }
-        // 统一过滤规则：排除含显式 H/同位素（'['）、多片段（'.'）、氘代名称；生成展示用结构简式
-        // 立体异构（2026-12-11）：PubChem 的 `SMILES` 属性即 IsomericSMILES。旧实现只取
-        // ConnectivitySMILES 并据此去重，顺/反-2-丁烯与手性异构会被并成一条；现在保留
-        // isoSmiles（展示、去重、3D 生成），smiles 仍是拓扑式（本地 parser 不支持立体标记）。
+        // 多数据源归一化（2026-12-21）：PubChem / ChEMBL / EPA CompTox 三源字段统一为
+        // {cid,name,smiles,isoSmiles,formula,cond,source,...外部ID}；smiles 恒为剥立体拓扑式（本地分析器用），
+        // isoSmiles 保留原始立体标记（展示 / 去重 / 3D 生成用）。
+        function isofStripStereo(s) { return String(s == null ? '' : s).replace(/@+/g, '').replace(/[\\/]/g, ''); }
         function isofNormalizeProperty(x, formula) {
             const smi = (x && x.ConnectivitySMILES) || '';
             if (!smi || smi.includes('[') || smi.includes('.')) return null;
@@ -14737,6 +14945,8 @@ function smilesToCondensed(smiles) {
             if (/deuterio|tritio|isotop/i.test(name)) return null;
             return {
                 cid: x.CID,
+                pubchemCid: x.CID,
+                source: 'pubchem',
                 name: name || smi,
                 smiles: smi,
                 isoSmiles: iso,
@@ -14744,34 +14954,207 @@ function smilesToCondensed(smiles) {
                 cond: smilesToCondensed(smi)
             };
         }
-        // 轻量探测候选规模（只取阈值+1 条）：capped=true 表示超过阈值，需要先筛选
-        async function probeFormulaCandidates(formula) {
-            const cap = ISOF_PRESEARCH_THRESHOLD + 1;
-            try {
-                const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + cap, { timeout: 15000, tries: 2 });
-                const cids = (j && j.IdentifierList && j.IdentifierList.CID) || [];
-                return { ok: true, cids: cids, capped: cids.length >= cap, threshold: ISOF_PRESEARCH_THRESHOLD };
-            } catch (e) {
-                if (e && e.status === 404) return { ok: true, cids: [], capped: false, threshold: ISOF_PRESEARCH_THRESHOLD };
-                return { ok: false, error: e && e.status ? ('HTTP ' + e.status) : (e && e.message ? e.message : String(e)) };
-            }
+        // ChEMBL：canonical_smiles 含立体标记（@ / \）；smiles（拓扑）剥立体后供本地分析器与结构简式。
+        function isofNormalizeChembl(m, formula) {
+            const smi = m && m.molecule_structures && m.molecule_structures.canonical_smiles;
+            if (!smi) return null;
+            const raw = String(smi).trim();
+            if (!raw || raw.includes('.') || /\[H\]/.test(raw) || /\[\d+[A-Za-z]/.test(raw)) return null;
+            const topo = isofStripStereo(raw);
+            if (!topo) return null;
+            let cond = null;
+            try { cond = smilesToCondensed(topo); } catch (e) { cond = null; }
+            const name = m.pref_name || m.molecule_chembl_id || raw;
+            return {
+                cid: null,
+                chemblId: m.molecule_chembl_id || null,
+                source: 'chembl',
+                name: String(name),
+                smiles: topo,
+                isoSmiles: raw,
+                formula: formula,
+                cond: cond
+            };
         }
-        // 收集 FastFormula 候选的分子展示信息（名称 / SMILES / 结构简式）
-        // opts.cids：调用方已拿到的 CID 列表（小候选路径避免重复请求）
-        async function fetchFormulaIsomers(formula, opts) {
-            opts = opts || {};
-            try {
-                let cids = Array.isArray(opts.cids) ? opts.cids.slice() : null;
-                if (!cids) {
+        // EPA CompTox：smiles 含立体；名称优先 iupacName → preferredName → dtxsid。
+        function isofNormalizeComptox(x, formula) {
+            const raw = x && x.smiles ? String(x.smiles).trim() : '';
+            if (!raw || raw.includes('.') || /\[H\]/.test(raw) || /\[\d+[A-Za-z]/.test(raw)) return null;
+            const topo = isofStripStereo(raw);
+            if (!topo) return null;
+            let cond = null;
+            try { cond = smilesToCondensed(topo); } catch (e) { cond = null; }
+            const name = x.iupacName || x.preferredName || x.dtxsid || raw;
+            return {
+                cid: x.pubchemCid || null,
+                dtxsid: x.dtxsid || null,
+                pubchemCid: x.pubchemCid || null,
+                source: 'comptox',
+                name: String(name),
+                smiles: topo,
+                isoSmiles: raw,
+                formula: x.molFormula || formula,
+                cond: cond
+            };
+        }
+        // ---- 三源候选列表拉取（共享 Promise 缓存 60s；单源失败仅抛给调用方降级）----
+        // ChEMBL：molecule.json 已直接带 molecule_structures（不需要再取属性）；limit/offset 分页，
+        // 最多 ISOF_CHEMBL_MAX_PAGES 页（防异常大结果拖死页面）。
+        function fetchChemblCandidates(formula) {
+            return isofCachedPromise('chembl:list:' + formula, async () => {
+                const raw = [];
+                let total = 0, pages = 0, capped = false, offset = 0;
+                while (true) {
+                    const url = CHEMBL_REST + '/molecule.json?molecule_properties__full_molformula=' + encodeURIComponent(formula)
+                        + '&only=molecule_chembl_id,molecule_structures,pref_name&limit=' + ISOF_CHEMBL_PAGE + '&offset=' + offset;
                     let j;
-                    try { j = await pubchemJsonRetry(isofCidsUrl(formula), { timeout: 20000, tries: 2 }); }
+                    // 有界超时（2026-12-25）：ChEMBL 对部分分子式查询可达 8s+ 甚至挂起，单页只尝试 1 次并限 15s，
+                    // 失败由上层降级跳过 ChEMBL（避免 2×30s 重试拖住候选列表）。数据响应正常时仍是毫秒级。
+                    try { j = await pubchemJsonRetry(url, { timeout: 15000, tries: 1 }); }
                     catch (e) {
-                        if (e && e.status === 404) return { ok: false, error: '未找到该分子式的任何记录' };
+                        if (e && e.status === 404) { total = 0; break; }
                         throw e;
                     }
-                    cids = (j && j.IdentifierList && j.IdentifierList.CID) || [];
+                    const t = Number(j && j.page_meta && j.page_meta.total_count);
+                    total = (isFinite(t) && t >= 0) ? Math.max(t, raw.length) : raw.length;
+                    const ms = (j && j.molecules) || [];
+                    pages++;
+                    for (const m of ms) raw.push(m);
+                    if (!ms.length || raw.length >= total) break;
+                    offset += ms.length;
+                    if (pages >= ISOF_CHEMBL_MAX_PAGES || raw.length >= ISOF_PRE_LIST_CAP) { capped = true; break; }
                 }
-                if (!cids.length) return { ok: false, error: '未找到该分子式的任何记录' };
+                return { ok: true, raw, total: Math.max(total, raw.length), pages, capped };
+            });
+        }
+        // EPA CompTox：formula/exact 直接返回 JSON 数组（无分页），响应较慢，独立超时 + 重试。
+        // 浏览器直连被 EPA 重复 ACAO 头阻断（见 COMPTOX_CORS_PROXY 注释），走代理；代理失败直接抛给上层降级。
+        // 有界超时（2026-12-25）：代理对冷门/大分子式可能无限挂起（实测 C12H13N3O2 >35s），且单次探测会
+        // 阻塞面板打开。代理/直连各只尝试 1 次并给硬超时（probe 更短），失败后由上层降级跳过本数据源。
+        const COMPTOX_LIST_TIMEOUTS = { proxy: 6000, direct: 3000 };
+        const COMPTOX_PROBE_TIMEOUTS = { proxy: 4500, direct: 2500 };
+        function fetchComptoxCandidates(formula, opts) {
+            opts = opts || {};
+            const toProxy = opts.proxyTimeout || COMPTOX_LIST_TIMEOUTS.proxy;
+            const toDirect = opts.directTimeout || COMPTOX_LIST_TIMEOUTS.direct;
+            return isofCachedPromise('comptox:list:' + formula, async () => {
+                const directUrl = COMPTOX_REST + '/search/formula/exact/' + encodeURIComponent(formula);
+                let arr;
+                try {
+                    arr = await pubchemJsonRetry(COMPTOX_CORS_PROXY + directUrl, { timeout: toProxy, tries: 1 });
+                }
+                catch (e) {
+                    if (e && e.status === 404) return { ok: true, raw: [], total: 0 };
+                    // 代理挂了时尝试直连（Node/测试 mock 或 EPA 修复后可通；浏览器里若仍重复头会再次失败）
+                    try { arr = await pubchemJsonRetry(directUrl, { timeout: toDirect, tries: 1 }); }
+                    catch (e2) {
+                        if (e2 && e2.status === 404) return { ok: true, raw: [], total: 0 };
+                        throw e;
+                    }
+                }
+                if (!Array.isArray(arr)) arr = [];
+                return { ok: true, raw: arr, total: arr.length };
+            });
+        }
+        // PubChem 一次性完整列表（MaxRecords=CAP+1；绝不使用无效的 Start 分页）。
+        function isofPubchemCidsFull(formula) {
+            return isofCachedPromise('pubchem:list:' + formula, async () => {
+                // 有界超时（2026-12-25）：候选上限 100001 条的完整列表实测约 2s，限 15s×2 次；
+                // 避免 PubChem 挂起时把预筛选「候选总数」拖过 40s。
+                try {
+                    const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + (ISOF_PRE_LIST_CAP + 1), { timeout: 15000, tries: 2 });
+                    return { ok: true, cids: (j && j.IdentifierList && j.IdentifierList.CID) || [] };
+                } catch (e) {
+                    if (e && e.status === 404) return { ok: true, cids: [] };
+                    throw e;
+                }
+            });
+        }
+        // 轻量探测候选规模（三源并行汇总）：任一源 capped 或合计超过阈值 → capped=true，需要先筛选。
+        // 返回保持 {ok,cids,capped,threshold} 兼容字段，并补 counts（各源候选数）与 errors（失败源诊断）；
+        // 仅全部数据源都失败才 ok:false；小候选未 capped 时附 lists 供 fetchFormulaIsomers 直接复用。
+        async function probeFormulaCandidates(formula) {
+            const threshold = ISOF_PRESEARCH_THRESHOLD;
+            const cap = threshold + 1;
+            const pubP = isofCachedPromise('pubchem:probe:' + formula, async () => {
+                try {
+                    const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + cap, { timeout: 8000, tries: 2 });
+                    const cids = (j && j.IdentifierList && j.IdentifierList.CID) || [];
+                    return { source: 'pubchem', cids: cids, total: cids.length, capped: cids.length >= cap };
+                } catch (e) {
+                    if (e && e.status === 404) return { source: 'pubchem', cids: [], total: 0, capped: false };
+                    throw e;
+                }
+            });
+            const chemP = isofCachedPromise('chembl:probe:' + formula, async () => {
+                const url = CHEMBL_REST + '/molecule.json?molecule_properties__full_molformula=' + encodeURIComponent(formula)
+                    + '&only=molecule_chembl_id,molecule_structures,pref_name&limit=' + cap + '&offset=0';
+                let j;
+                // 探测只取候选规模：ChEMBL 该查询对复杂分子式可能慢至 ~8s 或挂起（2026-12-25），
+                // 单次 10s 硬超时、不重试；失败由 probe 的 errors.chembl 如实记录并降级。
+                try { j = await pubchemJsonRetry(url, { timeout: 10000, tries: 1 }); }
+                catch (e) {
+                    if (e && e.status === 404) return { source: 'chembl', raw: [], total: 0, capped: false };
+                    throw e;
+                }
+                const raw = (j && j.molecules) || [];
+                const t = Number(j && j.page_meta && j.page_meta.total_count);
+                const total = (isFinite(t) && t >= 0) ? Math.max(t, raw.length) : raw.length;
+                return { source: 'chembl', raw: raw, total: total, capped: total > threshold };
+            });
+            const compP = isofCachedPromise('comptox:probe:' + formula, async () => {
+                const r = await fetchComptoxCandidates(formula, {
+                    proxyTimeout: COMPTOX_PROBE_TIMEOUTS.proxy, directTimeout: COMPTOX_PROBE_TIMEOUTS.direct
+                });
+                return { source: 'comptox', raw: r.raw || [], total: r.total || 0, capped: (r.total || 0) > threshold };
+            });
+            const settled = await Promise.allSettled([pubP, chemP, compP]);
+            const rPub = settled[0], rChem = settled[1], rComp = settled[2];
+            const pub = rPub.status === 'fulfilled' ? rPub.value : null;
+            const chem = rChem.status === 'fulfilled' ? rChem.value : null;
+            const comp = rComp.status === 'fulfilled' ? rComp.value : null;
+            const errors = {};
+            if (rPub.status === 'rejected') errors.pubchem = isofErrMsg(rPub.reason);
+            if (rChem.status === 'rejected') errors.chembl = isofErrMsg(rChem.reason);
+            if (rComp.status === 'rejected') errors.comptox = isofErrMsg(rComp.reason);
+            if (!pub && !chem && !comp) {
+                return { ok: false, error: errors.pubchem || errors.chembl || errors.comptox || '网络错误', errors: errors };
+            }
+            const counts = {
+                pubchem: pub ? pub.total : 0,
+                chembl: chem ? chem.total : 0,
+                comptox: comp ? comp.total : 0
+            };
+            counts.total = counts.pubchem + counts.chembl + counts.comptox;
+            const capped = !!(pub && pub.capped) || !!(chem && chem.capped) || !!(comp && comp.capped) || counts.total > threshold;
+            const out = { ok: true, cids: (pub && pub.cids) || [], capped: capped, threshold: threshold, counts: counts, errors: errors };
+            if (!capped) {
+                out.lists = {
+                    pubchem: (pub && pub.cids) || [],
+                    chembl: (chem && chem.raw) || [],
+                    comptox: (comp && comp.raw) || []
+                };
+            }
+            return out;
+        }
+        // 收集候选的分子展示信息（名称 / SMILES / 结构简式），三源并行、单源失败降级。
+        // opts.probe：probeFormulaCandidates 结果（小候选路径复用其 lists，避免重复请求）
+        // opts.cids：兼容旧调用（只给 PubChem CID 列表时，ChEMBL/CompTox 仍单独拉取）
+        // 合并顺序 PubChem → ChEMBL → EPA CompTox，按精确 isoSmiles||smiles 去重（PubChem 优先）。
+        async function fetchFormulaIsomers(formula, opts) {
+            opts = opts || {};
+            const probe = opts.probe || null;
+            const useProbe = !!(probe && probe.ok && !probe.capped && probe.lists);
+            const probeErr = (probe && probe.errors) || {};
+            const pubCids = (useProbe && !probeErr.pubchem && Array.isArray(probe.lists.pubchem))
+                ? probe.lists.pubchem.slice()
+                : (Array.isArray(opts.cids) ? opts.cids.slice() : null);
+            const pPub = (async () => {
+                let cids = pubCids;
+                if (!cids) {
+                    const r = await isofPubchemCidsFull(formula);
+                    cids = r.cids || [];
+                }
                 const props = [];
                 let chunkFail = 0;
                 for (let i = 0; i < cids.length; i += ISOF_PRE_PROP) {
@@ -14782,22 +15165,96 @@ function smilesToCondensed(smiles) {
                         for (const x of list) props.push(x);
                     } catch (e) { chunkFail++; }
                 }
-                if (!props.length) return { ok: false, error: '结构信息获取失败（网络或 PubChem 限流），请稍后重试' };
+                const items = [];
+                for (const x of props) { const it = isofNormalizeProperty(x, formula); if (it) items.push(it); }
+                return { source: 'pubchem', items: items, chunkFail: chunkFail, count: cids.length };
+            })();
+            const pChem = (async () => {
+                let raw;
+                if (useProbe && !probeErr.chembl && Array.isArray(probe.lists.chembl)) raw = probe.lists.chembl;
+                else {
+                    const r = await fetchChemblCandidates(formula);
+                    raw = r.raw || [];
+                }
+                const items = [];
+                for (const m of raw) { const it = isofNormalizeChembl(m, formula); if (it) items.push(it); }
+                return { source: 'chembl', items: items, rawCount: raw.length };
+            })();
+            const pComp = (async () => {
+                let raw;
+                if (useProbe && !probeErr.comptox && Array.isArray(probe.lists.comptox)) raw = probe.lists.comptox;
+                else {
+                    const r = await fetchComptoxCandidates(formula);
+                    raw = r.raw || [];
+                }
+                const items = [];
+                for (const x of raw) { const it = isofNormalizeComptox(x, formula); if (it) items.push(it); }
+                return { source: 'comptox', items: items, rawCount: raw.length };
+            })();
+            try {
+                const settled = await Promise.allSettled([pPub, pChem, pComp]);
+                const rPub = settled[0], rChem = settled[1], rComp = settled[2];
+                const errParts = {};
+                if (rPub.status === 'rejected') errParts.pubchem = isofErrMsg(rPub.reason);
+                if (rChem.status === 'rejected') errParts.chembl = isofErrMsg(rChem.reason);
+                if (rComp.status === 'rejected') errParts.comptox = isofErrMsg(rComp.reason);
+                const okCount = settled.filter(r => r.status === 'fulfilled').length;
+                if (!okCount) {
+                    return { ok: false, error: '请求失败: ' + (errParts.pubchem || errParts.chembl || errParts.comptox || '网络错误'), errors: errParts };
+                }
+                const ordered = [];
+                if (rPub.status === 'fulfilled') ordered.push.apply(ordered, rPub.value.items);
+                if (rChem.status === 'fulfilled') ordered.push.apply(ordered, rChem.value.items);
+                if (rComp.status === 'fulfilled') ordered.push.apply(ordered, rComp.value.items);
                 const seen = new Set();
                 const items = [];
-                for (const x of props) {
-                    const it = isofNormalizeProperty(x, formula);
-                    if (!it) continue;
-                    // 去重键改用立体 SMILES：顺/反与手性异构体各自保留一条。
+                for (const it of ordered) {
                     const key = it.isoSmiles || it.smiles;
                     if (seen.has(key)) continue;
                     seen.add(key);
                     items.push(it);
                 }
-                items.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-                if (chunkFail) console.warn('[异构体] 有 ' + chunkFail + ' 个属性分块请求失败，结果可能不完整');
-                return { ok: true, formula, items, chunkFail };
-            } catch (e) { return { ok: false, error: '请求失败: ' + (e && e.message ? e.message : String(e)) }; }
+                const chunkFail = rPub.status === 'fulfilled' ? rPub.value.chunkFail : 0;
+                const pubCount = rPub.status === 'fulfilled' ? rPub.value.count : 0;
+                const totalRaw = pubCount
+                    + (rChem.status === 'fulfilled' ? rChem.value.rawCount : 0)
+                    + (rComp.status === 'fulfilled' ? rComp.value.rawCount : 0);
+                if (totalRaw === 0) {
+                    return {
+                        ok: false,
+                        error: Object.keys(errParts).length ? '未找到该分子式的任何记录（部分数据源暂不可用）' : '未找到该分子式的任何记录',
+                        errors: errParts
+                    };
+                }
+                if (!items.length && chunkFail && !(rPub.status === 'fulfilled' && rPub.value.items.length)
+                    && !(rChem.status === 'fulfilled' && rChem.value.items.length)
+                    && !(rComp.status === 'fulfilled' && rComp.value.items.length)) {
+                    return { ok: false, error: '结构信息获取失败（网络或数据源限流），请稍后重试', errors: errParts };
+                }
+                items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'en'));
+                if (chunkFail) console.warn('[异构体] 有 ' + chunkFail + ' 个 PubChem 属性分块请求失败，结果可能不完整');
+                if (Object.keys(errParts).length) console.warn('[异构体] 部分数据源失败，已降级使用其余来源：', errParts);
+                return { ok: true, formula, items, chunkFail, errors: errParts };
+            } catch (e) { return { ok: false, error: '请求失败: ' + isofErrMsg(e) }; }
+        }
+        function isofProbeTotal(probe) {
+            if (!probe) return 0;
+            if (probe.counts && typeof probe.counts.total === 'number') return probe.counts.total;
+            return (probe.cids && probe.cids.length) || 0;
+        }
+        function isofSourceLabel(src) {
+            if (src === 'chembl') return 'ChEMBL';
+            if (src === 'comptox') return 'EPA CompTox';
+            if (src === 'pubchem') return 'PubChem';
+            return src ? String(src) : '';
+        }
+        function isofItemSourceId(it) {
+            if (!it) return '';
+            if (it.chemblId) return it.chemblId;
+            if (it.dtxsid) return it.dtxsid;
+            if (it.pubchemCid) return 'CID ' + it.pubchemCid;
+            if (it.cid) return 'CID ' + it.cid;
+            return '';
         }
         window.__fetchFormulaIsomers = fetchFormulaIsomers;
         window.__probeFormulaCandidates = probeFormulaCandidates;
@@ -14861,7 +15318,7 @@ function smilesToCondensed(smiles) {
             const stereoOn = _isofPre.stereoConsider !== false;
             const has = _isofPre.groups.size + _isofPre.types.size + (_isofPre.custom || []).length + (_isofPre.countRaw.trim() ? 1 : 0)
                 + (stereoOn ? (_isofPre.stereoTypes ? _isofPre.stereoTypes.size : 0) : 0);
-            st.textContent = extra || (has ? ('条件 ' + has + ' 项') : ('未选条件（按 PubChem 顺序取前 ' + isofPreLimit() + ' 个）'));
+            st.textContent = extra || (has ? ('条件 ' + has + ' 项') : ('未选条件（按数据源顺序取前 ' + isofPreLimit() + ' 个）'));
         }
         // 浮层可见性判定：CSS 里默认 display:none、展开时才写内联 display，
         // 所以只读 style.display 会把「从未展开过」误判为可见（'' !== 'none'）。
@@ -14979,7 +15436,9 @@ function smilesToCondensed(smiles) {
                 if (e.key === 'Escape') { e.preventDefault(); hideIsomerPresearchPanel(); }
             });
         }
-        // 一次性拉取完整候选列表（PubChem fastformula 忽略 Start，无法用 Start 分页）。
+        // 一次性拉取三源完整候选列表（PubChem + ChEMBL + EPA CompTox，2026-12-21 多数据源）。
+        // PubChem fastformula 忽略 Start，无法用 Start 分页 → 用 MaxRecords=CAP+1 一次取回后在本地切片。
+        // 统一列表元素 = {src:'p',cid} / {src:'c',rec} / {src:'x',rec}；单源失败降级跳过，仅全部失败才报错。
         // 超过 ISOF_PRE_LIST_CAP 时只保留前 CAP 个并标记 listCapped，由 UI 明确提示上限降级。
         function isofPreEnsureCidList() {
             if (Array.isArray(_isofPre.allCids)) return Promise.resolve(_isofPre.allCids);
@@ -14988,21 +15447,64 @@ function smilesToCondensed(smiles) {
             let self = null;
             self = (async () => {
                 try {
-                    const j = await pubchemJsonRetry(isofCidsUrl(formula) + '?MaxRecords=' + (ISOF_PRE_LIST_CAP + 1), { timeout: 45000, tries: 2 });
-                    const cids = (j && j.IdentifierList && j.IdentifierList.CID) || [];
+                    const settled = await Promise.allSettled([
+                        isofPubchemCidsFull(formula),
+                        fetchChemblCandidates(formula),
+                        fetchComptoxCandidates(formula)
+                    ]);
                     if (_isofPre.formula !== formula) return null;
+                    const rp = settled[0], rc = settled[1], rx = settled[2];
+                    if (rp.status === 'rejected' && rc.status === 'rejected' && rx.status === 'rejected') {
+                        const e = rp.reason || rc.reason || rx.reason;
+                        _isofPre.listError = '候选列表获取失败，请检查网络后重试' + (e ? '（' + isofErrMsg(e) + '）' : '');
+                        if (!_isofPre.running) {
+                            const el = document.getElementById('isomer-pre-progress');
+                            if (el) el.textContent = _isofPre.listError;
+                        }
+                        return null;
+                    }
                     _isofPre.listError = '';
-                    if (cids.length > ISOF_PRE_LIST_CAP) {
-                        _isofPre.allCids = cids.slice(0, ISOF_PRE_LIST_CAP);
-                        _isofPre.listCapped = true;
+                    let capped = false;
+                    const entries = [];
+                    let pubTruncated = false, chemPartial = false;
+                    if (rp.status === 'fulfilled') {
+                        let cids = (rp.value && rp.value.cids) || [];
+                        if (cids.length > ISOF_PRE_LIST_CAP) { cids = cids.slice(0, ISOF_PRE_LIST_CAP); pubTruncated = true; }
+                        for (const cid of cids) entries.push({ src: 'p', cid: cid });
+                    }
+                    if (rc.status === 'fulfilled') {
+                        const raw = (rc.value && rc.value.raw) || [];
+                        if (rc.value && rc.value.capped) chemPartial = true;
+                        for (const rec of raw) entries.push({ src: 'c', rec: rec });
+                    }
+                    if (rx.status === 'fulfilled') {
+                        const raw = (rx.value && rx.value.raw) || [];
+                        for (const rec of raw) entries.push({ src: 'x', rec: rec });
+                    }
+                    if (entries.length > ISOF_PRE_LIST_CAP) { entries.length = ISOF_PRE_LIST_CAP; pubTruncated = true; }
+                    capped = pubTruncated || chemPartial;
+                    _isofPre.allCids = entries;
+                    _isofPre.listCapped = capped;
+                    if (entries.length >= ISOF_PRE_LIST_CAP && capped) {
                         _isofPre.total = ISOF_PRE_LIST_CAP;
                         _isofPre.totalKnown = false;   // 超过上限：只报下界，仅可检索前 CAP 个
+                    } else if (capped) {
+                        _isofPre.total = entries.length;
+                        _isofPre.totalKnown = false;   // ChEMBL 分页上限截断：仅已知下界
                     } else {
-                        _isofPre.allCids = cids;
-                        _isofPre.listCapped = false;
-                        _isofPre.total = cids.length;
+                        _isofPre.total = entries.length;
                         _isofPre.totalKnown = true;
                     }
+                    _isofPre.sourceCounts = {
+                        pubchem: rp.status === 'fulfilled' ? ((rp.value.cids || []).length) : 0,
+                        chembl: rc.status === 'fulfilled' ? ((rc.value.raw || []).length) : 0,
+                        comptox: rx.status === 'fulfilled' ? ((rx.value.raw || []).length) : 0
+                    };
+                    _isofPre.sourceErrors = {
+                        pubchem: rp.status === 'rejected' ? isofErrMsg(rp.reason) : '',
+                        chembl: rc.status === 'rejected' ? isofErrMsg(rc.reason) : '',
+                        comptox: rx.status === 'rejected' ? isofErrMsg(rx.reason) : ''
+                    };
                     if (!_isofPre.running && !_isofPre.stopped) isofPreUpdateProgress('候选总数已就绪');
                     return _isofPre.allCids;
                 } catch (e) {
@@ -15046,6 +15548,7 @@ function smilesToCondensed(smiles) {
             _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
             _isofPre.runStart = 0; _isofPre.total = 0; _isofPre.totalKnown = false;
             _isofPre.allCids = null; _isofPre.listPromise = null;
+            _isofPre.sourceCounts = null; _isofPre.sourceErrors = null;
             _isofPre.listCapped = false; _isofPre.listError = '';
             _isofPre.stopped = false;
             _isofPre.exhausted = false; _isofPre.abort = null; _isofPre.lastError = '';
@@ -15057,10 +15560,10 @@ function smilesToCondensed(smiles) {
             const hint = document.getElementById('isomer-pre-hint');
             if (hint) {
                 hint.innerHTML = (_isofPre.originText ? _isofPre.originText + '<br/>' : '')
-                    + '该分子式在 PubChem 的候选<b>超过 ' + _isofPre.threshold + ' 个</b>。直接全量拉取结构会请求超时，'
+                    + '该分子式在多数据源（PubChem · ChEMBL · EPA CompTox）的候选<b>超过 ' + _isofPre.threshold + ' 个</b>。直接全量拉取结构会请求超时，'
                     + '请先按结构特征收窄范围——点击「开始检索」后会<b>自动分批从前往后扫描</b>，无需手动继续；'
                     + '<b>命中达到上限</b>、扫描完候选或点击「停止检索」时结束。<br/>'
-                    + '提示：不选任何条件时按 PubChem 顺序取前若干条；结构分析不可用的候选会被跳过。';
+                    + '提示：不选任何条件时按数据源顺序（PubChem → ChEMBL → EPA CompTox）取前若干条；结构分析不可用的候选会被跳过。';
             }
             const prog = document.getElementById('isomer-pre-progress');
             const fill = document.getElementById('isomer-pre-bar-fill');
@@ -15153,17 +15656,37 @@ function smilesToCondensed(smiles) {
                                 _isofPre.pendingProps = null; _isofPre.pendingIdx = 0;
                                 break;
                             }
-                            const cids = list.slice(_isofPre.offset, _isofPre.offset + ISOF_PRE_PROP);
-                            let props = [];
-                            try {
-                                const pj = await pubchemJsonRetry(isofPropsUrl(cids), { timeout: 20000, tries: 3, signal: _isofPre.abort ? _isofPre.abort.signal : null });
-                                props = (pj && pj.PropertyTable && pj.PropertyTable.Properties) || [];
-                            } catch (e) {
-                                if (runId !== _isofPre.runId) return;
-                                _isofPre.lastError = '部分结构获取失败，已跳过';
+                            const chunk = list.slice(_isofPre.offset, _isofPre.offset + ISOF_PRE_PROP);
+                            const cids = [];
+                            for (const ent of chunk) { if (ent && ent.src === 'p') cids.push(ent.cid); }
+                            const propMap = new Map();
+                            const looseProps = [];
+                            if (cids.length) {
+                                try {
+                                    const pj = await pubchemJsonRetry(isofPropsUrl(cids), { timeout: 20000, tries: 3, signal: _isofPre.abort ? _isofPre.abort.signal : null });
+                                    const plist = (pj && pj.PropertyTable && pj.PropertyTable.Properties) || [];
+                                    for (const x of plist) {
+                                        if (x && x.CID != null) propMap.set(String(x.CID), x);
+                                        else looseProps.push(x);
+                                    }
+                                } catch (e) {
+                                    if (runId !== _isofPre.runId) return;
+                                    _isofPre.lastError = '部分结构获取失败，已跳过';
+                                }
                             }
                             if (runId !== _isofPre.runId) return;
-                            _isofPre.offset += cids.length;
+                            // 保持原候选顺序：ChEMBL / CompTox 直接归一化；PubChem 属性按 CID 回填。
+                            const props = [];
+                            for (const ent of chunk) {
+                                if (!ent) continue;
+                                if (ent.src === 'c') props.push({ __src: 'chembl', rec: ent.rec });
+                                else if (ent.src === 'x') props.push({ __src: 'comptox', rec: ent.rec });
+                                else if (ent.src === 'p') {
+                                    const pr = propMap.has(String(ent.cid)) ? propMap.get(String(ent.cid)) : looseProps.shift();
+                                    if (pr) props.push({ __src: 'pubchem', prop: pr });
+                                }
+                            }
+                            _isofPre.offset += chunk.length;
                             _isofPre.pendingProps = props.length ? props : null;
                             _isofPre.pendingIdx = 0;
                             if (_isofPre.offset >= list.length && !_isofPre.pendingProps) {
@@ -15177,7 +15700,12 @@ function smilesToCondensed(smiles) {
                         while (_isofPre.pendingIdx < props.length && _isofPre.matches.length < target) {
                             const x = props[_isofPre.pendingIdx++];
                             _isofPre.scanned++;
-                            const it = isofNormalizeProperty(x, _isofPre.formula);
+                            let it = null;
+                            try {
+                                if (x && x.__src === 'pubchem') it = isofNormalizeProperty(x.prop, _isofPre.formula);
+                                else if (x && x.__src === 'chembl') it = isofNormalizeChembl(x.rec, _isofPre.formula);
+                                else if (x && x.__src === 'comptox') it = isofNormalizeComptox(x.rec, _isofPre.formula);
+                            } catch (e) { it = null; }
                             if (!it) continue;
                             // 去重键（2026-12-11）：开启「考虑立体异构」用立体 SMILES（顺/反与手性各自保留）；
                             // 关闭时按拓扑 SMILES 合并，同骨架只收一条（优先未指定立体的条目作代表）。
@@ -15325,12 +15853,14 @@ function smilesToCondensed(smiles) {
                 total: _isofPre.total, totalKnown: _isofPre.totalKnown,
                 listCapped: !!_isofPre.listCapped,
                 listLen: Array.isArray(_isofPre.allCids) ? _isofPre.allCids.length : 0,
+                sourceCounts: _isofPre.sourceCounts || null,
+                sourceErrors: _isofPre.sourceErrors || null,
                 pending: _isofPre.pendingProps ? Math.max(0, _isofPre.pendingProps.length - _isofPre.pendingIdx) : 0,
                 matches: _isofPre.matches.length, exhausted: _isofPre.exhausted,
                 limit: _isofPre.limit, filter: isofPreSnapshot(),
                 lastError: _isofPre.lastError, listError: _isofPre.listError
             }),
-            matches: () => _isofPre.matches.map(it => ({ name: it.name, smiles: it.smiles, isoSmiles: it.isoSmiles || null, groups: it._an ? it._an.groups : null, count: it._an ? it._an.count : null }))
+            matches: () => _isofPre.matches.map(it => ({ name: it.name, smiles: it.smiles, isoSmiles: it.isoSmiles || null, source: it.source || 'pubchem', sourceId: it.chemblId || it.dtxsid || it.pubchemCid || it.cid || null, groups: it._an ? it._an.groups : null, count: it._an ? it._an.count : null }))
         };
         /* ISOFPRESEARCH_END */
 
@@ -15430,12 +15960,12 @@ function smilesToCondensed(smiles) {
                         showToast(fStr + ' 的候选超过 ' + probe.threshold + ' 个，请先筛选', 3200);
                         return true;
                     }
-                    if (!probe.cids.length) {
+                    if (!isofProbeTotal(probe)) {
                         showToast('未找到该分子式的任何记录', 3200);
                         return false;
                     }
                     showToast('正在获取 ' + fStr + ' 的异构体…', 2200);
-                    const res = await fetchFormulaIsomers(fStr, { cids: probe.cids });
+                    const res = await fetchFormulaIsomers(fStr, { probe: probe });
                     if (res.ok && res.items.length) {
                         showIsomerPanel(fStr, res.items);
                         return true;
@@ -15711,12 +16241,12 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     showToast(toSubscriptFormula(fStr) + ' 的候选超过 ' + probe.threshold + ' 个，请先筛选', 3200);
                     return true;
                 }
-                if (!probe.cids.length) {
+                if (!isofProbeTotal(probe)) {
                     showToast('未找到该分子式（' + toSubscriptFormula(fStr) + '）的任何记录', 3200);
                     return false;
                 }
                 showToast('正在获取 ' + toSubscriptFormula(fStr) + ' 的异构体…', 2200);
-                const res = await fetchFormulaIsomers(fStr, { cids: probe.cids });
+                const res = await fetchFormulaIsomers(fStr, { probe: probe });
                 if (res.ok && res.items.length) {
                     showIsomerPanel(fStr, res.items, { originText });
                     return true;
@@ -15865,6 +16395,16 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     gb.style.display = 'none';   // 由 isofApplyFilter 按开关切换
                     line1.appendChild(gb);
                     row._isoMergedBadge = gb;
+                }
+                // 数据来源徽标（2026-12-21）：多源合并结果标明每条来自 PubChem / ChEMBL / EPA CompTox。
+                if (it.source) {
+                    const srcEl = document.createElement('span');
+                    srcEl.className = 'iso-source';
+                    srcEl.dataset.source = it.source;
+                    srcEl.textContent = isofSourceLabel(it.source);
+                    const sid = isofItemSourceId(it);
+                    srcEl.title = '数据来源：' + isofSourceLabel(it.source) + (sid ? '（' + sid + '）' : '');
+                    line1.appendChild(srcEl);
                 }
                 info.appendChild(line1);
                 // 第二行：官能团 + ¹H NMR 标签（筛选依据的可视化，isofUpdateRowTags 填充）
@@ -16307,10 +16847,18 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     // 立体优先（2026-12-11）：先按 IsomericSMILES POST 取 3D——顺/反与手性
                     // 异构体的 PubChem 3D 记录不同，只有带立体标记才能生成正确构型。
                     // 失败依次回退：拓扑 SMILES 的 GET 3D → 本地管线（剥立体标记）。
+                    // 多数据源（2026-12-21）：ChEMBL/EPA CompTox 条目同样先试 PubChem 3D（按立体 SMILES），
+                    // 无记录时走 CACTUS 3D，最后回退本地 SMILES 管线。
                     try {
                         const struct = await fetchPubChem3DByIsomericSmiles(isoSmiles);
                         if (struct) { generateFrom3D(struct, opts); r = { ok: true, atomCount: struct.atoms.length }; }
                     } catch (e) { r = null; }
+                    if (!r && it.source && it.source !== 'pubchem') {
+                        try {
+                            const struct = await fetchCactus3D(isoSmiles);
+                            if (struct) { generateFrom3D(struct, opts); r = { ok: true, atomCount: struct.atoms.length }; }
+                        } catch (e) { r = null; }
+                    }
                     if (!r) {
                         try {
                             const struct = await fetchPubChem3D('smiles', it.smiles);
@@ -17062,6 +17610,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
             const panel = document.getElementById('input-panel');
             if (!panel) return;
             open = !!open;
+            // opts.animate === false：跳过 190ms 过渡，终态立即生效（启动初始化用——
+            // 自动化环境首帧检查可见性时过渡可能尚未开始，曾致按钮被误判不可见）。
+            const animate = !(opts && opts.animate === false);
+            if (!animate) panel.classList.add('no-anim');
             panel.classList.toggle('open', open);
             panel.setAttribute('aria-hidden', open ? 'false' : 'true');
             const openBtn = document.getElementById('btn-open-input');
@@ -17071,6 +17623,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 setViewPanelOpen(false, { animate: false });   // 抽屉与顶栏视图面板不同时展开
             } else {
                 hideFormulaKeypad();   // 收起抽屉时同步收起分子式小键盘（防悬空浮层）
+            }
+            if (!animate) {
+                void panel.offsetWidth;   // 强制样式计算：在无过渡状态下直接落到终态
+                panel.classList.remove('no-anim');   // 恢复后续交互的滑入/滑出动画
             }
         }
         function toggleInputPanel() {
@@ -17217,6 +17773,163 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     atoms[porph.metalIdx].userData.__rigidHome = new THREE.Vector3(0, 0, 0);
                 }
             }
+            // 全新环锚定：不含原子 0 的全新环不再独立漂浮（旧实现放原点/固定 Z 偏移，
+            // 环-链/环-环连接键被拉成 3.4-5Å 且优化器无法修复——联苯、偶氮二苯均因此
+            // 触发质量闸门）。改为先登记 deferredRings，BFS 放置该环锚原子（与外部已
+            // 放置原子相连的第一个环原子）后，沿「父→锚」方向向外展开规则多边形。
+            const deferredRings = [];
+            const deferredRingsByAtom = Array.from({ length: n }, () => []);
+            // sp2 局部平面法线（仅用于粗坐标放置）：已放置的 sp2 原子记录其平面法线，
+            // 供「链式 sp2 下一个原子」与「延迟环锚定」沿用同一平面（否则环总落在竖直
+            // 平面 z×d、与链平面正交，偶氮二苯粗坐标即因此两环正交且 N=N 呈 cis）。
+            const sp2Normal = new Array(n).fill(null);
+            const placePolygonFromSharedEdge = (cyc, m, a, b, k) => {
+                const L = 1.40;
+                const r = L / (2 * Math.sin(Math.PI / m));
+                const d = Math.sqrt(r * r - (L / 2) * (L / 2));
+                const mid = pos[a].clone().add(pos[b]).multiplyScalar(0.5);
+                const ab = pos[b].clone().sub(pos[a]);
+                const lenAB = ab.length();
+                if (lenAB < 1e-9) return false;
+                const e = ab.clone().divideScalar(lenAB);
+                let nrm = new THREE.Vector3(0, 0, 1).cross(e);
+                if (nrm.lengthSq() < 1e-6) nrm = new THREE.Vector3(1, 0, 0).cross(e);
+                nrm.normalize();
+                const perp = nrm.clone().cross(e).normalize();
+                const c1 = mid.clone().add(perp.clone().multiplyScalar(d));
+                const c2 = mid.clone().sub(perp.clone().multiplyScalar(d));
+                const score = c => {
+                    let s = 1e9;
+                    for (let i = 0; i < n; i++) {
+                        if (placed[i] && !cyc.includes(i)) s = Math.min(s, c.distanceTo(pos[i]));
+                    }
+                    return s;
+                };
+                const center = score(c1) >= score(c2) ? c1 : c2;
+                const e1 = pos[a].clone().sub(center).normalize();
+                const e2 = nrm.clone().cross(e1).normalize();
+                const step = 2 * Math.PI / m;
+                for (let j = 1; j < m - 1; j++) {
+                    const idx = cyc[(k + 1 + j) % m];
+                    if (placed[idx]) continue;
+                    const th = step * j;
+                    pos[idx].copy(center)
+                        .add(e1.clone().multiplyScalar(r * Math.cos(th)))
+                        .add(e2.clone().multiplyScalar(r * Math.sin(th)));
+                    placed[idx] = true;
+                    sp2Normal[idx] = nrm.clone();
+                }
+                return true;
+            };
+            // sp2 局部平面查询：优先使用放置时记录的平面法线；否则由已放置邻居
+            // （或已放置的 sp2 邻居自身的另一个键）实时导出。返回 null 时调用方回退旧法线。
+            const sp2LocalNormalAt = (idx, excludeIdx) => {
+                if (sp2Normal[idx]) return sp2Normal[idx].clone();
+                const nbs = adj[idx].filter(v => placed[v] && v !== excludeIdx);
+                if (nbs.length >= 2) {
+                    const a = pos[nbs[0]].clone().sub(pos[idx]);
+                    const b = pos[nbs[1]].clone().sub(pos[idx]);
+                    const nn = a.cross(b);
+                    if (nn.lengthSq() > 1e-8) return nn.normalize();
+                }
+                if (nbs.length === 1) {
+                    const g = nbs[0];
+                    if (sp2Normal[g]) return sp2Normal[g].clone();
+                    if (specHybridOf(spec, g) === 'sp2') {
+                        const gNbs = adj[g].filter(v => placed[v] && v !== idx);
+                        if (gNbs.length) {
+                            const a = pos[idx].clone().sub(pos[g]);
+                            const b = pos[gNbs[0]].clone().sub(pos[g]);
+                            const nn = a.cross(b);
+                            if (nn.lengthSq() > 1e-8) return nn.normalize();
+                        }
+                    }
+                }
+                return null;
+            };
+            const placeRingFromAnchor = (ring, anchorIdx, dirOut, planeNrm) => {
+                const { cyc, m, r } = ring;
+                const d = dirOut.clone().normalize();
+                const center = pos[anchorIdx].clone().add(d.clone().multiplyScalar(r));
+                let nrm;
+                if (planeNrm && planeNrm.lengthSq() > 1e-8) {
+                    // 锚原子自带 sp2 局部平面（共轭链/芳环取代）：环直接落在该平面内
+                    // （正交化去掉沿 d 的分量；退化时回退旧竖直平面）
+                    nrm = planeNrm.clone().addScaledVector(d, -planeNrm.dot(d));
+                    if (nrm.lengthSq() < 1e-6) nrm = null;
+                } else nrm = null;
+                if (!nrm) {
+                    nrm = new THREE.Vector3(0, 0, 1).cross(d);
+                    if (nrm.lengthSq() < 1e-6) nrm = new THREE.Vector3(1, 0, 0).cross(d);
+                }
+                nrm.normalize();
+                const e1 = d.clone().multiplyScalar(-1);
+                const e2 = nrm.clone().cross(e1).normalize();
+                const aPos = cyc.indexOf(anchorIdx);
+                const step = 2 * Math.PI / m;
+                const build = sign => {
+                    const pts = [];
+                    for (let j = 1; j < m; j++) {
+                        const idx = cyc[(aPos + j) % m];
+                        const th = sign * step * j;
+                        const p = center.clone()
+                            .add(e1.clone().multiplyScalar(r * Math.cos(th)))
+                            .add(e2.clone().multiplyScalar(r * Math.sin(th)));
+                        pts.push([idx, p]);
+                    }
+                    let minD = 1e9;
+                    for (const [, p] of pts) {
+                        for (let i = 0; i < n; i++) {
+                            if (!placed[i] || cyc.includes(i)) continue;
+                            minD = Math.min(minD, p.distanceTo(pos[i]));
+                        }
+                    }
+                    return { pts, minD };
+                };
+                const b1 = build(1), b2 = build(-1);
+                const best = b1.minD >= b2.minD ? b1 : b2;
+                sp2Normal[anchorIdx] = nrm.clone();
+                for (const [idx, p] of best.pts) {
+                    if (idx === anchorIdx) continue;
+                    pos[idx].copy(p);
+                    placed[idx] = true;
+                    sp2Normal[idx] = nrm.clone();
+                }
+                ring.done = true;
+            };
+            const expandDeferredSharedRings = () => {
+                let changed = true;
+                while (changed) {
+                    changed = false;
+                    for (const ring of deferredRings) {
+                        if (ring.done) continue;
+                        const cyc = ring.cyc;
+                        if (!cyc.some(i => placed[i])) continue;
+                        if (cyc.every(i => placed[i])) { ring.done = true; continue; }
+                        let edge = null;
+                        for (let k = 0; k < cyc.length; k++) {
+                            const a = cyc[k], b = cyc[(k + 1) % cyc.length];
+                            if (placed[a] && placed[b]) { edge = [a, b, k]; break; }
+                        }
+                        if (edge && placePolygonFromSharedEdge(cyc, cyc.length, edge[0], edge[1], edge[2])) {
+                            ring.done = true;
+                            changed = true;
+                        }
+                    }
+                }
+            };
+            const expandDeferredRingAt = (idx, dirOut) => {
+                const list = deferredRingsByAtom[idx] || [];
+                for (const ring of list) {
+                    if (ring.done) continue;
+                    let othersPlaced = 0;
+                    for (const i of ring.cyc) if (i !== idx && placed[i]) othersPlaced++;
+                    if (othersPlaced > 0) continue;
+                    placeRingFromAnchor(ring, idx, dirOut, sp2Normal[idx]);
+                    break;
+                }
+                expandDeferredSharedRings();
+            };
             for (const cyc of cycles) {
                 const m = cyc.length;
                 // 大环（≥12 元，如卟啉 16/17/18 元共轭环、大环内酯）跨越多个已放置片段时
@@ -17235,47 +17948,20 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     const ringBO = specBondOrderOf(spec, cyc[0], cyc[1]);
                     const L = ringBO >= 1.5 ? 1.40 : 1.54;
                     const r = L / (2 * Math.sin(Math.PI / m));
-                    // 环中心偏移：全新环默认以原点为中心，而链起点原子 0 也被放在原点。
-                    // 当环不含原子 0 时（如阿司匹林 CC(=O)Oc1ccccc1C(=O)O 的苯环从原子 4 开始），
-                    // 环会直接套在链起点上（实测环碳与甲基碳仅 1.4Å → 假键，补氢失败只剩 15 原子）。
-                    // 将环沿 +Z 推离原点（偏移量 r+2.1：环原子距原子 0 ≥ 2.1 > 假键阈值 1.24×1.54≈1.91），
-                    // 链原子由 BFS 按键长放置，优化器负责收敛。
-                    const cz = cyc.includes(0) ? 0 : r + 2.1;
-                    for (let k = 0; k < m; k++) {
-                        const th = -Math.PI / 2 + k * (2 * Math.PI / m);
-                        pos[cyc[k]].set(r * Math.cos(th), r * Math.sin(th), cz);
-                        placed[cyc[k]] = true;
+                    if (!cyc.includes(0)) {
+                        const rec = { cyc, m, r, done: false };
+                        deferredRings.push(rec);
+                        for (const idx of cyc) deferredRingsByAtom[idx].push(rec);
+                    } else {
+                        for (let k = 0; k < m; k++) {
+                            const th = -Math.PI / 2 + k * (2 * Math.PI / m);
+                            pos[cyc[k]].set(r * Math.cos(th), r * Math.sin(th), 0);
+                            placed[cyc[k]] = true;
+                            sp2Normal[cyc[k]] = new THREE.Vector3(0, 0, 1);
+                        }
                     }
                 } else {
-                    const [a, b, k] = shared;
-                    const L = 1.40;
-                    const r = L / (2 * Math.sin(Math.PI / m));
-                    const d = Math.sqrt(r * r - (L / 2) * (L / 2));
-                    const mid = pos[a].clone().add(pos[b]).multiplyScalar(0.5);
-                    const ab = pos[b].clone().sub(pos[a]);
-                    const perp = new THREE.Vector3(-ab.y, ab.x, ab.z);
-                    const lenAB = ab.length();
-                    if (lenAB < 1e-9) continue;
-                    perp.divideScalar(lenAB);
-                    const c1 = mid.clone().add(perp.clone().multiplyScalar(d));
-                    const c2 = mid.clone().sub(perp.clone().multiplyScalar(d));
-                    const score = c => {
-                        let s = 1e9;
-                        for (let i = 0; i < n; i++) {
-                            if (placed[i] && !cyc.includes(i)) s = Math.min(s, c.distanceTo(pos[i]));
-                        }
-                        return s;
-                    };
-                    const center = score(c1) >= score(c2) ? c1 : c2;
-                    const thA = Math.atan2(pos[a].y - center.y, pos[a].x - center.x);
-                    const step = 2 * Math.PI / m;
-                    for (let j = 1; j < m - 1; j++) {
-                        const idx = cyc[(k + 1 + j) % m];
-                        if (placed[idx]) continue;
-                        const th = thA + step * j;
-                        pos[idx].set(center.x + r * Math.cos(th), center.y + r * Math.sin(th), 0);
-                        placed[idx] = true;
-                    }
+                    placePolygonFromSharedEdge(cyc, m, shared[0], shared[1], shared[2]);
                 }
             }
 
@@ -17303,6 +17989,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     let maxX = 0;
                     for (let k = 0; k < n; k++) if (placed[k] && pos[k].x > maxX) maxX = pos[k].x;
                     pos[next].set(maxX + 3, 0, 0);
+                    expandDeferredRingAt(next, new THREE.Vector3(1, 0, 0));
                     continue;
                 }
                 const pNeighbors = adj[next].filter(v => placed[v]);
@@ -17339,25 +18026,69 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 if (h === 'sp' && (hParent === 'sp' || mNb === 1)) {
                     const sign = hParent === 'sp' ? (kIdx === 0 ? 1 : -1) : 1;
                     pos[next].copy(pos[parent]).add(ref.clone().multiplyScalar(sign * L));
-                } else if (hParent === 'sp2' && mNb === 1) {
+                } else if (hParent === 'sp2' && mNb === 1 && adj[parent].filter(v => placed[v] && v !== next).length >= 2) {
                     // sp2 母体（如芳环碳）的单取代基：直接沿外角平分线放置，
-                    // 保持环平面内 120°（若按 sp3 109.47° 旋转会离开平面，优化时撕裂芳环）
+                    // 保持环平面内 120°（若按 sp3 109.47° 旋转会离开平面，优化时撕裂芳环）。
+                    // 注意必须要求母体已有 ≥2 个已放置邻居（外角平分线方向）：链式 sp2
+                    // （偶氮 N=N、C=C 链）只有 1 个已放置邻居时 ref 是键的延长线，直接沿
+                    // ref 会把下一个原子摆成 180° 共线（偶氮实测起始 C-N=N-C 全共线，
+                    // 角度阶段处于 180° 零力矩驻点，优化器随后把 N=N 拉断/压塌）。
+                    // 链式 sp2 交给下面的 hParent==='sp2' 分支按 120° 展开。
                     pos[next].copy(pos[parent]).add(ref.clone().multiplyScalar(L));
+                    if (h === 'sp2') {
+                        const pn = sp2LocalNormalAt(parent, next);
+                        if (pn) sp2Normal[next] = pn;
+                    }
                 } else if (hParent === 'sp2') {
                     // 母体 sp2 且有 2 个未放置子节点（如 butene 的 C2 有 {C3,H7}、
                     // COOH 碳有 {=O,-OH}）：子节点必须与已放置邻居共面成 120°。
                     // 绕 ref 锥展开时方位角由 z 轴参考决定，子节点会随机落位，
                     // 与双键/已放置邻居过近 → 假键（butene 实测 1-3@1.450）。
-                    // 正确做法：平面法线 n = d×z（d 指向已放置邻居），子节点
-                    // = d 绕 n 转 ±120°，两个子节点分别落在双键两侧、互成 120°。
+                    // 正确做法：绕母体局部 sp2 平面法线 n 把「母→已放置邻居」方向 d
+                    // 转 ±120°，两个子节点分别落在双键/邻居两侧、互成 120°。
+                    // 共轭链（偶氮 N=N、丁二烯）沿用母体/父侧局部平面法线（旧版硬编码
+                    // d×z 会把子原子转出 sp2 平面，两环互相正交）；单取代基时选与
+                    // 祖父侧另一邻居反式（trans, 二面角≈180°）的方向，避免 cis 重叠。
                     const gpc = adj[parent].filter(v => placed[v] && v !== next);
                     const d = (gpc.length ? pos[gpc[0]].clone().sub(pos[parent]) : ref.clone()).normalize();
-                    const n = d.clone().cross(new THREE.Vector3(0, 0, 1));
-                    if (n.lengthSq() < 1e-6) n.copy(d.clone().cross(new THREE.Vector3(1, 0, 0)));
+                    let n = sp2LocalNormalAt(parent, next);
+                    if (!n) {
+                        n = d.clone().cross(new THREE.Vector3(0, 0, 1));
+                        if (n.lengthSq() < 1e-6) n.copy(d.clone().cross(new THREE.Vector3(1, 0, 0)));
+                    }
+                    n.addScaledVector(d, -n.dot(d));
+                    if (n.lengthSq() < 1e-6) {
+                        n.copy(d.clone().cross(new THREE.Vector3(0, 0, 1)));
+                        if (n.lengthSq() < 1e-6) n.copy(d.clone().cross(new THREE.Vector3(1, 0, 0)));
+                    }
                     n.normalize();
                     const ph = siblingCnt[parent]++;
-                    const dir = d.clone().applyAxisAngle(n, (ph % 2 === 0 ? 1 : -1) * 2 * Math.PI / 3);
+                    const dirPlus = d.clone().applyAxisAngle(n, 2 * Math.PI / 3);
+                    const dirMinus = d.clone().applyAxisAngle(n, -2 * Math.PI / 3);
+                    let dir = (ph % 2 === 0) ? dirPlus : dirMinus;
+                    if (mNb === 1 && gpc.length === 1) {
+                        const g = gpc[0];
+                        const hNbs = adj[g].filter(v => placed[v] && v !== parent);
+                        const hHeavy = hNbs.filter(v => spec.types[v] !== 'H');
+                        const h = hHeavy.length ? hHeavy[0] : hNbs[0];
+                        if (h !== undefined) {
+                            const axis = pos[parent].clone().sub(pos[g]);
+                            if (axis.lengthSq() > 1e-9) {
+                                axis.normalize();
+                                const hDir = pos[h].clone().sub(pos[g]);
+                                const th = hDir.clone().addScaledVector(axis, -hDir.dot(axis));
+                                if (th.lengthSq() > 1e-8) {
+                                    const scoreDir = cand => {
+                                        const tc = cand.clone().addScaledVector(axis, -cand.dot(axis));
+                                        return tc.lengthSq() > 1e-8 ? tc.dot(th) : 1e9;
+                                    };
+                                    dir = scoreDir(dirPlus) <= scoreDir(dirMinus) ? dirPlus : dirMinus;
+                                }
+                            }
+                        }
+                    }
                     pos[next].copy(pos[parent]).add(dir.multiplyScalar(L));
+                    if (h === 'sp2') sp2Normal[next] = n.clone();
                 } else {
                     // 其余情况（母体 sp3，或母体 sp 的链延伸）：按母体杂化展开角度，绕 ref 轴旋转展开。
                     // 展开相位用"父原子已放置子节点计数"（siblingCnt[parent]++），
@@ -17419,6 +18150,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     }
                 }
                 placed[next] = true;
+                {
+                    const outDir = pos[next].clone().sub(pos[parent]);
+                    if (outDir.lengthSq() > 1e-12) expandDeferredRingAt(next, outDir);
+                }
             }
 
             // 3) 未成键原子（如 distortedButane 的孤立 H）：确定性散布，避免堆在原点误成键
@@ -17454,6 +18189,25 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 if (cnt > 0) { cx /= cnt; cy /= cnt; cz /= cnt; }
                 if (cnt > 0 && (cx !== 0 || cy !== 0 || cz !== 0)) {
                     for (const a of atoms) a.position.add(new THREE.Vector3(-cx, -cy, -cz));
+                }
+            }
+            // 并排生成（keepExisting）：新分子必须在 updateBonds() 之前就平移到旧分子右缘 +4Å。
+            // 旧实现把新分子先留在原点 updateBonds()，与旧分子重叠的原子被自动配成跨分子键
+            //（并占用新原子价态 → 后续补氢少 H、平移后残留 5Å 长键，且质量闸门对并排不拦截）。
+            if (keepExisting && atoms.length) {
+                const newSet = new Set(atoms);
+                let oldMaxX = -Infinity, oldCount = 0;
+                for (const c of atomsGroup.children) {
+                    if (c.userData && c.userData.isAtom && !newSet.has(c)) {
+                        oldCount++;
+                        if (c.position.x > oldMaxX) oldMaxX = c.position.x;
+                    }
+                }
+                if (oldCount > 0) {
+                    let newMinX = Infinity;
+                    for (const a of atoms) if (a.position.x < newMinX) newMinX = a.position.x;
+                    const shift = oldMaxX + 4 - newMinX;
+                    if (shift > 0.01) for (const a of atoms) a.position.x += shift;
                 }
             }
             updateBonds();

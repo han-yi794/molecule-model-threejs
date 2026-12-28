@@ -8,7 +8,8 @@ const { chromium } = require('playwright');
     const page = await browser.newPage({ viewport: { width: 1289, height: 896 } });
     const errs = [];
     page.on('pageerror', e => errs.push('pageerror: ' + e.message));
-    page.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+    const netErrs = [];
+    page.on('console', m => { if (m.type() !== 'error') return; const t = m.text(); if (/Failed to load resource|net::ERR_|ERR_CONNECTION|ERR_TIMED_OUT|ERR_FAILED/i.test(t)) netErrs.push(t); else errs.push('console: ' + t); });
     const visible = (sel) => page.evaluate((s) => {
         const el = document.querySelector(s);
         return !!el && getComputedStyle(el).display !== 'none';
@@ -313,6 +314,13 @@ const { chromium } = require('playwright');
                 });
                 return { ok: true, status: 200, json: async () => ({ PropertyTable: { Properties: props } }) };
             }
+            // 多数据源（2026-12-21）：ChEMBL / EPA CompTox 同样用本地空结果 mock，避免真实网络拖慢/干扰计数
+            if (/\/chembl\/api\/data\/molecule\.json\?.*full_molformula=(MOCKAUTO|MOCKCAP)/.test(u)) {
+                return { ok: true, status: 200, json: async () => ({ page_meta: { total_count: 0 }, molecules: [] }) };
+            }
+            if (/\/search\/formula\/exact\/(MOCKAUTO|MOCKCAP)(\?|$)/.test(u)) {
+                return { ok: true, status: 200, json: async () => ([]) };
+            }
             return realFetchBound(url, opts);
         };
         const waitIdle = async () => {
@@ -450,7 +458,7 @@ const { chromium } = require('playwright');
     if (auto) ok('D1 页面 33 例自测全过（' + (auto.n - auto.fails.length) + '/' + auto.n + '）', auto.n >= 33 && auto.fails.length === 0, auto.fails.length ? auto.fails : undefined);
     else ok('D1 页面自测结果可读', false, { lastRunResults: 'missing' });
 
-    ok('E1 零 console 错误', errs.length === 0, errs.slice(0, 3));
+    ok('E1 零 console 错误', errs.length === 0, { errs: errs.slice(0, 3), extNet: netErrs.length });
     console.log(results.join('\n'));
     const failed = results.filter(r => r.startsWith('FAIL'));
     console.log(failed.length ? ('RESULT: ' + failed.length + ' FAILED') : 'RESULT: ALL PASS');

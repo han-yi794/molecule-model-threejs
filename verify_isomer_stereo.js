@@ -14,7 +14,8 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errs = [];
     page.on('pageerror', e => errs.push('pageerror: ' + e.message));
-    page.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+    const netErrs = [];
+    page.on('console', m => { if (m.type() !== 'error') return; const t = m.text(); if (/Failed to load resource|net::ERR_|ERR_CONNECTION|ERR_TIMED_OUT|ERR_FAILED/i.test(t)) netErrs.push(t); else errs.push('console: ' + t); });
     await page.goto(URL);
     await page.waitForFunction(() => window.__fetchFormulaIsomers && window.__fetchPubChem3DByIsomericSmiles
         && window.__dragMode && window.__chirality && window.__skeletalLightbox, null, { timeout: 30000 });
@@ -208,7 +209,7 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
             auto.n >= 33 && auto.fails.length === 0, auto.fails.length ? auto.fails : undefined);
     } else ok('D1 页面自测结果可读', false, { lastRunResults: 'missing' });
 
-    ok('E1 零 console 错误', errs.length === 0, errs.slice(0, 3));
+    ok('E1 零 console 错误', errs.length === 0, { errs: errs.slice(0, 3), extNet: netErrs.length });
     console.log(results.join('\n'));
     const failed = results.filter(r => r.startsWith('FAIL'));
     console.log(failed.length ? ('RESULT: ' + failed.length + ' FAILED') : 'RESULT: ALL PASS');

@@ -26,7 +26,8 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     const errs = [];
     const net = [];
     page.on('pageerror', e => errs.push('pageerror: ' + e.message));
-    page.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+    const netErrs = [];
+    page.on('console', m => { if (m.type() !== 'error') return; const t = m.text(); if (/Failed to load resource|net::ERR_|ERR_CONNECTION|ERR_TIMED_OUT|ERR_FAILED/i.test(t)) netErrs.push(t); else errs.push('console: ' + t); });
     page.on('request', r => { if (/pubchem\.ncbi\.nlm\.nih\.gov/i.test(r.url())) net.push(r.url()); });
 
     const ok = (name, cond, extra) => {
@@ -283,7 +284,7 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     ok('K 33 例几何自测全过', kDone && k.total === 33 && k.passed === 33, k);
 
     // ---------------- L 零 console / pageerror ----------------
-    ok('L 零 console / pageerror', errs.length === 0, errs.slice(0, 5));
+    ok('L 零 console / pageerror', errs.length === 0, { errs: errs.slice(0, 5), extNet: netErrs.length });
 
     console.log('\n==== SUMMARY ====');
     console.log('PASS ' + results.filter(r => r.startsWith('PASS')).length + ' / ' + results.length);

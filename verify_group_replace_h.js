@@ -329,7 +329,23 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     };
     const openBuild = async () => {
         await mp.click('#mb-build');
-        await mp.waitForTimeout(320);
+        // 底部抽屉有 190ms 过渡；headless 软件渲染下 backdrop-filter 会拉长过渡，
+        // 固定等待可能在卡片还在视口外时就取坐标 → 触摸落到 HTML 上。轮询到终态。
+        await mp.waitForFunction(() => {
+            const sheet = document.getElementById('build-panel');
+            if (!sheet || !sheet.classList.contains('sheet-open')) return false;
+            const cs = getComputedStyle(sheet);
+            if (cs.visibility === 'hidden') return false;
+            const tf = cs.transform;
+            const m42 = (!tf || tf === 'none') ? 0 : new DOMMatrixReadOnly(tf).m42;
+            if (Math.abs(m42) > 0.5) return false;
+            // 当前激活页签（基团或原子）的卡片须已完全进入视口（隐藏页签的卡片 getClientRects 为空）
+            const cards = Array.from(document.querySelectorAll('#build-panel .group-card, #build-panel .atom-card'))
+                .filter(el => el.getClientRects().length > 0);
+            if (!cards.length) return false;
+            const r = cards[0].getBoundingClientRect();
+            return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+        }, null, { timeout: 10000 });
     };
     const cardCenter = () => mp.evaluate(() => {
         const r = document.querySelector('.group-card[data-group="methyl"]').getBoundingClientRect();
@@ -464,8 +480,11 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
         drawerVis: getComputedStyle(document.getElementById('build-panel')).visibility,
         drawerOpen: document.getElementById('build-panel').classList.contains('sheet-open')
     }));
+    // 甲基共 4 个原子：落点 3D 最近原子在阈值内会吸附并取代 1 个 H（净 +3），
+    // 否则自由放置（净 +4）——二者均为成功放置。
+    const expectedAtoms = l4.lp === 'replace' ? before + 3 : before + 4;
     check('L4 触屏拖动基团：抽屉自动收起、松手完成放置',
-        l4.atoms === before + 4 && l4.drawerOpen === false,
+        l4.atoms === expectedAtoms && l4.drawerOpen === false,
         JSON.stringify({ before, midDrag, after: l4 }));
 
     // ---------- L5. 触屏点选放置：原子卡 ----------
