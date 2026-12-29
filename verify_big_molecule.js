@@ -8,7 +8,8 @@
 const { chromium } = require('playwright');
 
 const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?noauto=1&v=bigmol';
-// 纯离线、稳定触发闸门的坏 SMILES（螺缩醛笼，实测 9 处重叠 + 15 条坏键）
+// 纯离线、稳定触发闸门的坏 SMILES（螺缩醛笼，实测大量原子重叠；环放置改进后
+// 不再必然伴随键长异常，闸门判据是连通/重叠/坏键任一项即拒）
 const BAD_SMILES = 'C1OC2OC3OC4OC1C1OC2C2OC3C3OC4C1C23';
 
 const out = { name: 'verify_big_molecule', started: Date.now(), tests: [], pass: 0, fail: 0, errors: [] };
@@ -130,8 +131,8 @@ const STATS_FN = `(function(limit){
     const st = window.__diag.visualStats();
     return { ok: g.ok, rolledBack: !!g.rolledBack, q: window.__LAST_MOL_QUALITY, st };
   }, BAD_SMILES);
-  t('A5 塌缩分子被判失败（重叠+坏键）',
-    a5.ok === false && a5.q && a5.q.ok === false && a5.q.clashes > 0 && a5.q.badBonds > 0,
+  t('A5 塌缩分子被判失败（原子重叠）',
+    a5.ok === false && a5.q && a5.q.ok === false && a5.q.clashes > 0,
     JSON.stringify({ ok: a5.ok, q: a5.q && { ok: a5.q.ok, comp: a5.q.components, clash: a5.q.clashes, bad: a5.q.badBonds, atoms: a5.q.atoms } }));
 
   // ================= B. 闸门集成（回滚保留原分子） =================
