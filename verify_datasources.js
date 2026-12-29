@@ -101,18 +101,23 @@ const URL = 'http://127.0.0.1:8000/%E7%90%83%E6%A3%8D%E6%A8%A1%E5%9E%8B4.html?no
     // ---------------- S6 ChEMBL ----------------
     // ChEMBL 搜索端点偶发全站 500（错误响应不带 CORS 头）——先探测健康度，
     // 端点不可用时跳过 byName 断言（环境故障，非回归）；端点正常但匹配失败才算 FAIL。
+    // 2026-12-30：健康探针加 8s 超时（与 __resolveChEMBLSmiles 的名字搜索超时一致）并记录耗时——
+    // ChEMBL 慢到超过 8s 时名字搜索必然超时（代码侧有意不重试，避免未知名称兜底拖到 ~49s），
+    // 此时按环境降级跳过 byName 断言；ID 直查超时放宽到 20s，仍照常断言。
     const s6health = await page.evaluate(async () => {
+        const t0 = Date.now();
         try {
-            const r = await fetch('https://www.ebi.ac.uk/chembl/api/data/molecule/search?q=imatinib&format=json&limit=1');
-            return { ok: r.ok, status: r.status };
-        } catch (e) { return { ok: false, status: 0 }; }
+            const r = await fetch('https://www.ebi.ac.uk/chembl/api/data/molecule/search?q=imatinib&format=json&limit=1',
+                { signal: AbortSignal.timeout(8000) });
+            return { ok: r.ok, status: r.status, ms: Date.now() - t0 };
+        } catch (e) { return { ok: false, status: 0, ms: Date.now() - t0, err: e && e.name }; }
     });
     const s6 = await page.evaluate(async () => {
         const a = await window.__resolveChEMBLSmiles('CHEMBL25');
         const b = await window.__resolveChEMBLSmiles('imatinib');
         return { byId: a, byName: b };
     });
-    ok('S6 ChEMBL ID → 阿司匹林 SMILES；imatinib → 匹配分子' + (s6health.ok ? '' : '（byName 跳过：ChEMBL 搜索端点不可用 HTTP ' + s6health.status + '）'),
+    ok('S6 ChEMBL ID → 阿司匹林 SMILES；imatinib → 匹配分子' + (s6health.ok ? '' : '（byName 跳过：ChEMBL 搜索端点不可用/慢 ' + (s6health.err || ('HTTP ' + s6health.status)) + ' · ' + s6health.ms + 'ms）'),
         s6.byId && /CC\(=O\)O/.test(s6.byId.smiles) && s6.byId.chemblId === 'CHEMBL25'
         && (s6health.ok
             ? (s6.byName && /CC[Nn]|Nc1ncnc/.test(s6.byName.smiles) && /^CHEMBL\d+$/.test(s6.byName.chemblId))
