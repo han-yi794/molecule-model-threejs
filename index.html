@@ -17784,38 +17784,63 @@ if (smilesInput) smilesInput.value = smilesToUse;
             // 平面 z×d、与链平面正交，偶氮二苯粗坐标即因此两环正交且 N=N 呈 cis）。
             const sp2Normal = new Array(n).fill(null);
             const placePolygonFromSharedEdge = (cyc, m, a, b, k) => {
-                const L = 1.40;
+                // 共享边长取已放置两点的真实距离（旧版硬编码 1.40 只适合芳香环：
+                // 立方烷等 sp3 环共享边 1.54，边长不符会让新顶点回落到已放置顶点上）。
+                const L = pos[b].distanceTo(pos[a]);
+                if (L < 1e-9) return false;
                 const r = L / (2 * Math.sin(Math.PI / m));
-                const d = Math.sqrt(r * r - (L / 2) * (L / 2));
+                const d = Math.sqrt(Math.max(0, r * r - (L / 2) * (L / 2)));
                 const mid = pos[a].clone().add(pos[b]).multiplyScalar(0.5);
-                const ab = pos[b].clone().sub(pos[a]);
-                const lenAB = ab.length();
-                if (lenAB < 1e-9) return false;
-                const e = ab.clone().divideScalar(lenAB);
+                const e = pos[b].clone().sub(pos[a]).divideScalar(L);
                 let nrm = new THREE.Vector3(0, 0, 1).cross(e);
                 if (nrm.lengthSq() < 1e-6) nrm = new THREE.Vector3(1, 0, 0).cross(e);
                 nrm.normalize();
                 const perp = nrm.clone().cross(e).normalize();
-                const c1 = mid.clone().add(perp.clone().multiplyScalar(d));
-                const c2 = mid.clone().sub(perp.clone().multiplyScalar(d));
-                const score = c => {
-                    let s = 1e9;
-                    for (let i = 0; i < n; i++) {
-                        if (placed[i] && !cyc.includes(i)) s = Math.min(s, c.distanceTo(pos[i]));
-                    }
-                    return s;
-                };
-                const center = score(c1) >= score(c2) ? c1 : c2;
-                const e1 = pos[a].clone().sub(center).normalize();
-                const e2 = nrm.clone().cross(e1).normalize();
                 const step = 2 * Math.PI / m;
-                for (let j = 1; j < m - 1; j++) {
-                    const idx = cyc[(k + 1 + j) % m];
+                const build = center => {
+                    const e1 = pos[a].clone().sub(center).normalize();
+                    const e2 = nrm.clone().cross(e1).normalize();
+                    // 圆心选在边的哪一侧决定绕行方向：先定符号让顶点 1 精确落在 b 上，
+                    // 再沿同一方向生成其余顶点（旧版固定 +step 在另一侧会把顶点镜像错位）。
+                    const pPlus = e1.clone().multiplyScalar(Math.cos(step))
+                        .add(e2.clone().multiplyScalar(Math.sin(step)));
+                    const dirB = pos[b].clone().sub(center).normalize();
+                    const sign = pPlus.dot(dirB) >= 0 ? 1 : -1;
+                    const pts = new Array(m);
+                    pts[0] = pos[a].clone();
+                    for (let t = 1; t < m; t++) {
+                        const th = sign * step * t;
+                        pts[t] = center.clone()
+                            .add(e1.clone().multiplyScalar(r * Math.cos(th)))
+                            .add(e2.clone().multiplyScalar(r * Math.sin(th)));
+                    }
+                    // 与本环已放置顶点的偏差：稠合/笼状多环（立方烷）一个环面里
+                    // 常已有 3 个顶点，应选能复现它们的圆心，而不是单纯避让环外原子。
+                    let mismatch = 0;
+                    for (let t = 1; t < m; t++) {
+                        const idx = cyc[(k + t) % m];
+                        if (placed[idx]) mismatch += pts[t].distanceTo(pos[idx]);
+                    }
+                    let minD = 1e9;
+                    for (let t = 1; t < m; t++) {
+                        const idx = cyc[(k + t) % m];
+                        if (placed[idx]) continue;
+                        for (let i = 0; i < n; i++) {
+                            if (!placed[i] || cyc.includes(i)) continue;
+                            minD = Math.min(minD, pts[t].distanceTo(pos[i]));
+                        }
+                    }
+                    return { pts, mismatch, minD };
+                };
+                const b1 = build(mid.clone().add(perp.clone().multiplyScalar(d)));
+                const b2 = build(mid.clone().sub(perp.clone().multiplyScalar(d)));
+                let best;
+                if (Math.abs(b1.mismatch - b2.mismatch) > 1e-4) best = b1.mismatch < b2.mismatch ? b1 : b2;
+                else best = b1.minD >= b2.minD ? b1 : b2;
+                for (let t = 1; t < m; t++) {
+                    const idx = cyc[(k + t) % m];
                     if (placed[idx]) continue;
-                    const th = step * j;
-                    pos[idx].copy(center)
-                        .add(e1.clone().multiplyScalar(r * Math.cos(th)))
-                        .add(e2.clone().multiplyScalar(r * Math.sin(th)));
+                    pos[idx].copy(best.pts[t]);
                     placed[idx] = true;
                     sp2Normal[idx] = nrm.clone();
                 }
@@ -17932,6 +17957,20 @@ if (smilesInput) smilesInput.value = smilesToUse;
             };
             for (const cyc of cycles) {
                 const m = cyc.length;
+                // 跳过带弦的复合环（萘的 10 元外周长环、蒽的 14 元周长环等）：它们不是最小
+                // 环面，环内某原子在环内度数 >2（另有环内键）。若当独立多边形放置，会沿一条
+                // 共享边把未放置的稠环顶点摆到与最小环不共面的三维位置（萘实测 4 个碳被丢到
+                // z≈-3.5Å）。最小环面（无弦）照常放置即可拼出稠环/笼状结构。
+                let chorded = false;
+                if (m >= 4) {
+                    const cycSet = new Set(cyc);
+                    for (const idx of cyc) {
+                        let inDeg = 0;
+                        for (const nb of adj[idx]) if (cycSet.has(nb)) inDeg++;
+                        if (inDeg > 2) { chorded = true; break; }
+                    }
+                }
+                if (chorded) continue;
                 // 大环（≥12 元，如卟啉 16/17/18 元共轭环、大环内酯）跨越多个已放置片段时
                 // 无法「沿一条共享边拟合多边形」——旧逻辑会用第一条共享边定圆心，把零星
                 // 未放置的侧链原子丢到巨大的多边形顶点上。这类环直接跳过，交给 BFS 按键长
@@ -17964,6 +18003,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
                     placePolygonFromSharedEdge(cyc, m, shared[0], shared[1], shared[2]);
                 }
             }
+            // 稠环（萘/蒽）：首个最小环若不含原子 0 会被登记 deferred、随后含 0 的环
+            // 落位时不再回看它；必须在 BFS 之前沿共享边把这类环补齐，否则 BFS 会先按
+            // 链式规则抢放环上的未放置顶点，共享边拟合跳过该顶点 → 环错位。
+            expandDeferredSharedRings();
 
             // 2) 非环原子：BFS 链式放置。父原子已放置邻居的质心反方向为锚，sibling 绕锚旋转展开
             if (n > 0 && !placed[0]) { placed[0] = true; pos[0].set(0, 0, 0); }
@@ -20071,7 +20114,13 @@ if (smilesInput) smilesInput.value = smilesToUse;
         const LPE_ALONG = 0.55;             // 电子点沿水滴轴的位置：自尖端起占总长的比例（参考图约中段）
         // 电子点金属反射环境：64×32 等距柱状渐变 → PMREM（无外部 HDR，file:// 离线可用）。
         // 没有环境贴图时金属只有直射光的一小撮高光、球体本身接近纯黑；有渐变环境才有"抛光金属"的体积感。
-        const LP_DOT_ENV = (() => {
+        // 懒初始化（默认孤对关闭时零开销）：PMREM 生成要编译着色器 + 渲染，放启动时白等数百毫秒，
+        // 等用户真正打开孤对、第一次建电子点网格时才生成，之后复用同一张环境贴图。
+        let _lpDotEnv = null;
+        let _lpDotEnvTried = false;
+        function getLonePairDotEnv() {
+            if (_lpDotEnvTried) return _lpDotEnv;
+            _lpDotEnvTried = true;
             try {
                 const cv = document.createElement('canvas');
                 cv.width = 64; cv.height = 32;
@@ -20086,9 +20135,10 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 const pmrem = new THREE.PMREMGenerator(renderer);
                 const env = pmrem.fromEquirectangular(tex).texture;
                 tex.dispose(); pmrem.dispose();
+                _lpDotEnv = env;
                 return env;
-            } catch (e) { return null; }
-        })();
+            } catch (e) { _lpDotEnv = null; return null; }
+        }
         // 水滴形轮廓：取球面顶点，按 v^k 收束径向（下端收成尖），再归一化到目标长/宽。
         // 生成后 y ∈ [0, LP_DROP_LEN]：0 = 尖端（贴原子），LP_DROP_LEN = 圆肚端；轴为 +Y，
         // 摆放时用四元数把 +Y 对齐孤对方向。geometry.parameters.radius 仍是 LP_DROP_RADIUS，
@@ -20118,6 +20168,16 @@ if (smilesInput) smilesInput.value = smilesToUse;
         }
         function updateLonePairVisuals() {
             if (_lpVisualsDisabled) return;
+            // 默认关闭时不为原子预建孤对网格（连同电子点金属材质/PMREM 环境都推迟到真正开启，
+            // 否则每生成一个分子都会白建一套不可见的网格并触发环境贴图生成）
+            if (!showLonePairs) {
+                for (const child of atomsGroup.children) {
+                    if (child.userData && child.userData.__lpMeshes) {
+                        child.userData.__lpMeshes.forEach(m => { m.visible = false; });
+                    }
+                }
+                return;
+            }
             for (const child of atomsGroup.children) {
                 if (!child.userData || !child.userData.isAtom) continue;
                 let dirs = child.userData.__lpDirs;
@@ -20147,7 +20207,7 @@ if (smilesInput) smilesInput.value = smilesToUse;
                                 new THREE.SphereGeometry(LPE_RADIUS, 18, 14),
                                 new THREE.MeshStandardMaterial({
                                     color: LPE_COLOR, metalness: LPE_METALNESS, roughness: LPE_ROUGHNESS,
-                                    envMap: LP_DOT_ENV, envMapIntensity: 1.0,
+                                    envMap: getLonePairDotEnv(), envMapIntensity: 1.0,
                                     transparent: true, opacity: 0.98, depthWrite: false
                                 })
                             );
