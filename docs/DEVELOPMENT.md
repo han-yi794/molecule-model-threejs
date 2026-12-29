@@ -53,6 +53,7 @@
 | `probe_trace.js` | 单例复现:`node probe_trace.js <seed> <example>` |
 | `analyze_angle.js` / `analyze_ring.js` / `analyze_trace.js` | 收敛过程分析脚本 |
 | `download_three.js` / `build_inline.js` / `download_smilesdrawer.js` / `build_inline_smilesdrawer.js` / `download_lucide.js` | 内联库(Three.js / SmilesDrawer / Lucide)下载与幂等重建脚本;下载产物 `vendor_tmp/` 不入库 |
+| `build_cdn_mirror.js` | 生成 jsDelivr 可执行的 `index.xhtml` 镜像(见下方「在线访问与镜像」),把生成的单文件提交到独立 `mirror` 分支,不改主文件与工作区 |
 | `docs/` | 设计与开发记录:`DEVELOPMENT.md`(本文件)、`HANDOFF.md`(交接文档)、`REDESIGN.md`(三栏工作台重设计方案)、`cistrans-verify.md`(顺反翻转验证记录)、`agents/`(Issue tracker / triage / domain 等 Agent 技能规范) |
 | `AGENTS.md` | 项目深坑/几何优化关键函数速查(开发者/Agent 向) |
 
@@ -71,6 +72,18 @@ python -m http.server 8000
 
 浏览器访问:
 - http://127.0.0.1:8000/球棍模型4.html (首屏不自动跑自测,测试由验证脚本/控制台触发)
+
+### 在线访问与镜像
+
+GitHub Pages(Fastly)在部分网络下握手/下载需几十秒;而 jsDelivr(Cloudflare) 对 `.html` 返回 `text/plain` + `nosniff`(不能当网页执行),对 `.xhtml` 返回 `application/xhtml+xml` 可正常渲染。`build_cdn_mirror.js` 因此把 `球棍模型4.html` 原文包进 XHTML 的 `CDATA` 源文本,由外层 XHTML 的同源 `iframe.srcdoc` 作为完整 HTML5 文档运行,产物为单文件 `index.xhtml`:
+
+```bash
+node build_cdn_mirror.js --update-readme --push   # 构建 mirror 分支提交、更新 README 固定链接并推送
+```
+
+- 产物提交到独立 `mirror` 分支(仅 `index.xhtml`,不污染 master / gh-pages),访问地址形如 `https://testingcf.jsdelivr.net/gh/han-yi794/molecule-model-threejs@<commit>/index.xhtml`。
+- README 使用**固定 commit 链接**(jsDelivr 对 commit URL 返回 `Cache-Control: immutable`,避免浏览器把旧版缓存 7 天);重新构建后脚本会自动更新 README 里的链接,再按下方分支规矩同步 gh-pages。
+- 改了 `球棍模型4.html` 后要重新跑一次该脚本,保证在线镜像与 master 同步。
 
 ## 验证
 
