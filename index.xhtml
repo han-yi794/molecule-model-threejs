@@ -182,6 +182,10 @@ iframe{display:block;width:100vw;height:100vh;border:0;}
             from { transform: translate3d(0, 0, 0) scale(1); }
             to   { transform: translate3d(var(--dx, 40px), var(--dy, -30px), 0) scale(1.12); }
         }
+        /* 交互期暂停色晕漂移（26-34s 的动画，暂停几秒肉眼不可辨）：否则玻璃面板的
+           backdrop-filter 还要为漂移的背景反复重算模糊，与正在重绘的 WebGL 画布叠加。
+           操作停下 500ms 后恢复漂移（由 animate() 的静止节流切换 scene-busy 类）。 */
+        body.scene-busy .blob { animation-play-state: paused; }
         #backdrop::after {
             content: "";
             position: absolute;
@@ -3244,7 +3248,20 @@ iframe{display:block;width:100vw;height:100vh;border:0;}
         // 透明清屏：WebGL 画布透出 #backdrop 渐变与光斑（玻璃面板的衬底）
         renderer.setClearColor(0x000000, 0);
         renderer.setSize(_vs0.w, _vs0.h);
-        renderer.setPixelRatio(AUTOMATION_LOW_FX ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
+        // 自适应渲染像素比（高 DPR 流畅度）：交互期（旋转/平移/拖拽/优化中以及刚
+        // 操作完的 500ms）降到 1x，静止后自动恢复设备原生像素比（上限 2）保证清晰。
+        // 实测本机 2x/3x 屏：原生 2x 下全窗口透明画布 + 毛玻璃 backdrop-filter 叠加，
+        // 旋转视角 43fps（31 个慢帧/2s）、惯性阶段 34-48fps；交互期降到 1x 后 60fps。
+        const HIGH_PIXEL_RATIO = Math.min(window.devicePixelRatio || 1, 2);
+        const LOW_PIXEL_RATIO = Math.min(HIGH_PIXEL_RATIO, 1);
+        renderer.setPixelRatio(AUTOMATION_LOW_FX ? 0.5 : HIGH_PIXEL_RATIO);
+        function applyAdaptivePixelRatio(idle) {
+            if (AUTOMATION_LOW_FX) return false;
+            const want = idle ? HIGH_PIXEL_RATIO : LOW_PIXEL_RATIO;
+            if (renderer.getPixelRatio() === want) return false;
+            renderer.setPixelRatio(want);   // 本帧会紧接着 render，避免缓冲重建闪一帧空白
+            return true;
+        }
         (canvasHost || document.body).appendChild(renderer.domElement);
 
         const labelRenderer = new CSS2DRenderer();
@@ -20511,8 +20528,15 @@ if (smilesInput) smilesInput.value = smilesToUse;
         var _sceneActiveAt = performance.now();
         var _sceneIdleLastRender = 0;
         var _sceneRenderCount = 0;
+        var _sceneBusyClass = false;
+        function setSceneBusyClass(busy) {
+            if (!document.body || _sceneBusyClass === busy) return;
+            _sceneBusyClass = busy;
+            document.body.classList.toggle('scene-busy', busy);
+        }
         function markSceneActive(now) {
             _sceneActiveAt = (typeof now === 'number') ? now : performance.now();
+            setSceneBusyClass(true);
         }
         function sceneIsIdle(now) {
             // 注意：只认「正在改动画面」的状态。torsionActive 只是进入了单键旋转模式
@@ -20546,7 +20570,9 @@ if (smilesInput) smilesInput.value = smilesToUse;
                 sinceActiveMs: Math.round(performance.now() - _sceneActiveAt),
                 afterMs: RENDER_IDLE.afterMs,
                 intervalMs: RENDER_IDLE.intervalMs,
-                renders: _sceneRenderCount
+                renders: _sceneRenderCount,
+                pixelRatio: renderer.getPixelRatio(),
+                busy: _sceneBusyClass
             })
         };
         // 相机变动（旋转/平移/缩放）后 300ms 内按 30fps 渲染，避免拖完视角画面滞后
@@ -20606,7 +20632,11 @@ if (smilesInput) smilesInput.value = smilesToUse;
             // 60 才是用户观感）；自动化限帧（cap>0）仍在渲染之后如实统计渲染帧数。
             if (!cap) updateFpsReadout(now);
             // 静止省帧：画面无变化时把画布重绘降到 ~12.5fps（见上面 RENDER_IDLE 注释）
-            if (!cap && sceneIsIdle(now)) {
+            const idle = sceneIsIdle(now);
+            const ratioChanged = applyAdaptivePixelRatio(idle);
+            setSceneBusyClass(!idle);   // 交互期暂停背景色晕漂移（省掉一层 backdrop-filter 重算）
+            // 像素比刚切换的那一帧必须渲染（setPixelRatio 会重建画布缓冲，跳过渲染会闪空白）
+            if (!cap && idle && !ratioChanged) {
                 if (now - _sceneIdleLastRender < RENDER_IDLE.intervalMs) return;
                 _sceneIdleLastRender = now;
             }
