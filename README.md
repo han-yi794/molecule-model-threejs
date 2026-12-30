@@ -2,7 +2,7 @@
 
 单文件 Three.js 分子建模应用:通过键长、杂化推断与迭代几何优化,使有机分子(烷烃、烯烃、芳香环、羧酸等)获得化学合理的键角与键长;支持名称/SMILES/分子式(异构体枚举)/蛋白质序列四种输入生成分子,并提供基团拖拽、单键旋转、顺反翻转、原子材质、孤对电子可视化等交互建模能力。全部逻辑内联于单个 HTML,无需构建,双击即可离线使用。
 
-**在线体验**:[https://testingcf.jsdelivr.net/gh/han-yi794/molecule-model-threejs@158795211fb18949a624d403db1bb7c89dafc015/index.xhtml](https://testingcf.jsdelivr.net/gh/han-yi794/molecule-model-threejs@158795211fb18949a624d403db1bb7c89dafc015/index.xhtml)（jsDelivr CDN 镜像,与最新版同步,国内访问通常几秒加载。备用节点:[gcore.jsdelivr.net](https://gcore.jsdelivr.net/gh/han-yi794/molecule-model-threejs@158795211fb18949a624d403db1bb7c89dafc015/index.xhtml) ｜ [GitHub Pages 原站](https://han-yi794.github.io/molecule-model-threejs/)(部分网络链路较慢,保留备用)）
+**在线体验**:[https://testingcf.jsdelivr.net/gh/han-yi794/molecule-model-threejs@b74125eaffbb989ffe59b2526c9f55cccd16a596/index.xhtml](https://testingcf.jsdelivr.net/gh/han-yi794/molecule-model-threejs@b74125eaffbb989ffe59b2526c9f55cccd16a596/index.xhtml)（jsDelivr CDN 镜像,与最新版同步,国内访问通常几秒加载。备用节点:[gcore.jsdelivr.net](https://gcore.jsdelivr.net/gh/han-yi794/molecule-model-threejs@b74125eaffbb989ffe59b2526c9f55cccd16a596/index.xhtml) ｜ [GitHub Pages 原站](https://han-yi794.github.io/molecule-model-threejs/)(部分网络链路较慢,保留备用)）
 
 ## 目录
 
