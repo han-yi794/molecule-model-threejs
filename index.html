@@ -12452,7 +12452,9 @@ isOptimizing = false;
         // 导致中文名翻译 "Ibuprofen Sustained-release Capsules…" 被误判成蛋白 → RCSB 全量命中
         // 7TRB（7195 原子）。现只接受完整单词以 -ase 结尾（酶名），并排除常见非酶英文词；
         // insulin / lysozyme 等由 PROTEIN_NAME_LIB 直查，不依赖本正则。
-        const PROTEIN_NAME_HINT_RE = /(protein|proteins|enzyme|\b(?!(?:release|disease|increase|decrease|please|purchase|lease|cease|crease|grease|ease|chase|base|case|phase|phrase|erase|vase|database|showcase|workspace|marketplace|fireplace|staircase|suitcase|briefcase|commonplace|prophase|metaphase|anaphase|telophase|interphase)\b)\w+ase\b|receptor|globin|globulin|ubiquitin|collagen|keratin|albumin|antibod|immunoglobulin|peptide|ferritin|transferrin|lactoferrin|myosin|actin|tubulin|histone|interleukin|interferon|cytokine|chemokine|chaperone|lectin|fibrinogen|casein|trypsin|chymotrypsin|pepsin|amylase|lipase|calmodulin|integrin|connexin|claudin|tubule|homolog|domain|motif|hemerythrin|hemocyanin)/i;
+        // 2026-12-30 补充 rubisco：缩写不含 -ase/protein 字样，此前靠 not_found 回退进 RCSB；
+        // 加入后直接走蛋白检索，不再被小分子数据源（Wikidata 超时）截胡。
+        const PROTEIN_NAME_HINT_RE = /(protein|proteins|enzyme|\b(?!(?:release|disease|increase|decrease|please|purchase|lease|cease|crease|grease|ease|chase|base|case|phase|phrase|erase|vase|database|showcase|workspace|marketplace|fireplace|staircase|suitcase|briefcase|commonplace|prophase|metaphase|anaphase|telophase|interphase)\b)\w+ase\b|receptor|globin|globulin|ubiquitin|collagen|keratin|albumin|antibod|immunoglobulin|peptide|ferritin|transferrin|lactoferrin|myosin|actin|tubulin|histone|interleukin|interferon|cytokine|chemokine|chaperone|lectin|fibrinogen|casein|trypsin|chymotrypsin|pepsin|amylase|lipase|calmodulin|integrin|connexin|claudin|tubule|homolog|domain|motif|hemerythrin|hemocyanin|rubisco)/i;
 
         // RCSB 文本检索：pdbx_description（聚合物的官方描述，如 "INSULIN A CHAIN"）。
         // 注意属性名是 rcsb_polymer_entity.pdbx_description（entity 级；container 级
@@ -13012,12 +13014,17 @@ isOptimizing = false;
                 // 2026-12-30：中文名先按 Wikidata zh label 直查（带 PubChem CID，通常 1-3s）。
                 // MyMemory 常把药物名译成整句/商品名（布洛芬 → "Ibuprofen Sustained-release Capsules…"），
                 // 导致极慢（~20s 走完整条兜底）且可能误路由；命中即返回。
-                const wdZh = await resolveWikidataSmiles(name);
-                if (wdZh && wdZh.smiles) {
-                    console.log(`[分子来源] Wikidata ${wdZh.wikidataId || ''} · ${name} · SMILES=${wdZh.smiles}`);
-                    return { smiles: stripStereoMarkers(wdZh.smiles), isomericSmiles: wdZh.smiles, cid: wdZh.cid || undefined, source: 'wikidata', wikidataId: wdZh.wikidataId };
+                // 但 ZH_NAME_FIX 已收录的常用名（青蒿素→artemisinin 等）直接走英文名 + PubChem，
+                // 不再先等 Wikidata：Wikidata 不可达时会白等 20s 超时（verify_3d 青蒿素延迟回归）。
+                const zhFixedName = ZH_NAME_FIX[name] || ZH_NAME_FIX[String(name).toLowerCase()];
+                if (!zhFixedName) {
+                    const wdZh = await resolveWikidataSmiles(name);
+                    if (wdZh && wdZh.smiles) {
+                        console.log(`[分子来源] Wikidata ${wdZh.wikidataId || ''} · ${name} · SMILES=${wdZh.smiles}`);
+                        return { smiles: stripStereoMarkers(wdZh.smiles), isomericSmiles: wdZh.smiles, cid: wdZh.cid || undefined, source: 'wikidata', wikidataId: wdZh.wikidataId };
+                    }
+                    if (wdZh && wdZh.error === 'network') wdDirectNetwork = true;
                 }
-                if (wdZh && wdZh.error === 'network') wdDirectNetwork = true;
                 const en = await translateZhToEn(name);
                 if (en) onlineName = en;
             }
@@ -16263,9 +16270,13 @@ function smilesToCondensed(smiles) {
                     showToast('正在解析名称…', 1500);
                     const r = await window.__resolveNameToSmiles(name);
                     if (r && r.error === 'ambiguous') { showAmbiguousCandidates(r.candidates, name); return false; }
-                    if (r && r.error === 'not_found') {
+                    if (r && (r.error === 'not_found' || r.error === 'network')) {
                         // 在线蛋白检索（2026-11-27 扩展数据源）：PubChem 里查不到的名字
-                        // 很可能是蛋白（ubiquitin 等）——RCSB 搜索 → UniProt/AlphaFold。
+                        // 很可能是蛋白（ubiquitin、Rubisco 等）——RCSB 搜索 → UniProt/AlphaFold。
+                        // 2026-12-30 修复：network 也要兜底。新数据源（OPSIN/ChEBI/Wikidata）只要
+                        // 有一个超时/不可达，resolveNameToSmiles 就返回 network（网络错误优先于
+                        // not_found）；旧逻辑此时直接 toast 网络错误，Rubisco 这类不在蛋白关键字
+                        // 表里的名字永远到不了 RCSB（旧版无 Wikidata 时返回 not_found 所以能生成）。
                         try {
                             const onlineProt = await generateFromProteinNameSearch(name, name);
                             if (onlineProt && onlineProt.ok) {
@@ -16281,10 +16292,11 @@ function smilesToCondensed(smiles) {
                                 return true;
                             }
                         } catch (e) { console.warn('[在线蛋白检索] 失败', e); }
-                        showToast('未找到该分子，请检查名称或尝试 SMILES', 2800);
+                        showToast(r.error === 'network'
+                            ? '网络错误，已尝试内置库，请检查连接后重试'
+                            : '未找到该分子，请检查名称或尝试 SMILES', 2800);
                         return false;
                     }
-                    if (r && r.error === 'network') { showToast('网络错误，已尝试内置库，请检查连接后重试', 2800); return false; }
                     if (!r || !r.smiles) { showToast('未找到该分子，请检查名称或尝试 SMILES', 2800); return false; }
                     smilesToUse = r.smiles;
                     isomericSmiles = r.isomericSmiles || '';
