@@ -12059,6 +12059,10 @@ isOptimizing = false;
             const atomIndex = new Map();
             for (let i = 0; i < lines.length; i++) {
                 const ln = lines[i];
+                // 多构象 NMR 结构（多个 MODEL…ENDMDL，如 p21 的 6CIV 有 20 个模型）：
+                // 只取第一个模型。否则 20 套坐标叠在一起 → 原子数 ×20、距离建键出现
+                // 数万条伪键，生成后渲染循环被拖死（浏览器主线程卡住十几秒）。
+                if (ln.startsWith('ENDMDL')) break;
                 const isAtomRecord = ln.startsWith('ATOM  ');
                 if (!(isAtomRecord || ln.startsWith('HETATM'))) continue;
                 if (proteinOnly && !isAtomRecord) {
@@ -12362,9 +12366,10 @@ isOptimizing = false;
 
         // RCSB data API：条目沉积原子数（下载 PDB 前可廉价得知规模，
         // 避免为确认弹窗去解析 26 万原子——parsePDB 建键是 O(n²)）。失败返回 null。
-        async function fetchRcsbAtomCount(pdbId) {
+        async function fetchRcsbAtomCount(pdbId, timeoutMs) {
             try {
-                const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(10000) : undefined;
+                const ms = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 10000;
+                const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(ms) : undefined;
                 const res = await fetch('https://data.rcsb.org/rest/v1/core/entry/' + pdbId, { signal: ctrl });
                 if (!res.ok) return null;
                 const j = await res.json();
@@ -12454,45 +12459,83 @@ isOptimizing = false;
         // insulin / lysozyme 等由 PROTEIN_NAME_LIB 直查，不依赖本正则。
         // 2026-12-30 补充 rubisco：缩写不含 -ase/protein 字样，此前靠 not_found 回退进 RCSB；
         // 加入后直接走蛋白检索，不再被小分子数据源（Wikidata 超时）截胡。
-        const PROTEIN_NAME_HINT_RE = /(protein|proteins|enzyme|\b(?!(?:release|disease|increase|decrease|please|purchase|lease|cease|crease|grease|ease|chase|base|case|phase|phrase|erase|vase|database|showcase|workspace|marketplace|fireplace|staircase|suitcase|briefcase|commonplace|prophase|metaphase|anaphase|telophase|interphase)\b)\w+ase\b|receptor|globin|globulin|ubiquitin|collagen|keratin|albumin|antibod|immunoglobulin|peptide|ferritin|transferrin|lactoferrin|myosin|actin|tubulin|histone|interleukin|interferon|cytokine|chemokine|chaperone|lectin|fibrinogen|casein|trypsin|chymotrypsin|pepsin|amylase|lipase|calmodulin|integrin|connexin|claudin|tubule|homolog|domain|motif|hemerythrin|hemocyanin|rubisco)/i;
+        const PROTEIN_NAME_HINT_RE = /(protein|proteins|\benzyme\b|\b(?!(?:release|disease|increase|decrease|please|purchase|lease|cease|crease|grease|ease|chase|base|case|phase|phrase|erase|vase|database|showcase|workspace|marketplace|fireplace|staircase|suitcase|briefcase|commonplace|prophase|metaphase|anaphase|telophase|interphase)\b)\w+ase\b|receptor|globin|globulin|ubiquitin|collagen|keratin|albumin|antibod|immunoglobulin|peptide|ferritin|transferrin|lactoferrin|myosin|\bactin\b|tubulin|histone|interleukin|interferon|cytokine|chemokine|chaperone|lectin|fibrinogen|casein|trypsin|chymotrypsin|pepsin|amylase|lipase|calmodulin|integrin|connexin|claudin|tubule|homolog|domain|motif|hemerythrin|hemocyanin|rubisco|thrombin|erythropoietin|epoetin|growth hormone|somatotropin|\bp53\b|\bbcl-?2\b|\bp21\b)/i;
 
         // RCSB 文本检索：pdbx_description（聚合物的官方描述，如 "INSULIN A CHAIN"）。
         // 注意属性名是 rcsb_polymer_entity.pdbx_description（entity 级；container 级
         // 未开放检索，实测 400）。命中 ID 形如 "1A7F_1"（实体），取下划线前的 entry ID
         // 下载整文件。full_text 作为兜底（相关性较泛）。
         async function searchRcsbPdbByName(nameEn) {
-            const q = String(nameEn || '').trim();
-            if (!q) return null;
-            const mkQuery = (retType, params) => JSON.stringify({
-                query: { type: 'terminal', service: 'text', parameters: params },
+            const base = String(nameEn || '').trim();
+            if (!base) return null;
+            const ATTR = 'rcsb_polymer_entity.pdbx_description';
+            const terminalNode = (value) => ({ type: 'terminal', service: 'text', parameters: { attribute: ATTR, operator: 'contains_words', value } });
+            // 多词查询（2026-12-30）：RCSB 的 contains_words 单节点是 OR 语义——实测
+            // "epoetin alfa" 因 "alfa" 命中 Bacillus 的 AlfA 纤丝（10635 原子，与促红素
+            // 完全无关）。多词改用 group AND（每个词都必须出现在聚合物描述里），并
+            // 回退去掉物种修饰词（human/bovine/…）再查；"epoetin alfa" 严格查无命中 →
+            // 交给 UniProt（P01588 Erythropoietin）拿正确的 AlphaFold 模型。
+            const queryJson = (tokens, retType) => JSON.stringify({
+                query: tokens.length > 1
+                    ? { type: 'group', logical_operator: 'and', nodes: tokens.map(terminalNode) }
+                    : terminalNode(tokens[0]),
                 request_options: { results_content_type: ['experimental'], paginate: { start: 0, rows: 5 } },
                 return_type: retType
             });
-            const attempts = [
-                { json: mkQuery('polymer_entity', { attribute: 'rcsb_polymer_entity.pdbx_description', operator: 'contains_words', value: q }), stripEntity: true },
-                { json: mkQuery('entry', { attribute: 'rcsb_polymer_entity.pdbx_description', operator: 'contains_words', value: q }), stripEntity: false },
-                { json: mkQuery('entry', { attribute: 'rcsb_polymer_entity.pdbx_description', operator: 'contains_phrase', value: q }), stripEntity: false }
-            ];
-            for (const att of attempts) {
-                try {
-                    const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(15000) : undefined;
-                    const res = await fetch('https://search.rcsb.org/rcsbsearch/v2/query?json=' + encodeURIComponent(att.json), { signal: ctrl });
-                    if (!res.ok) continue;   // 204=无命中 / 400=查询不合法 → 试下一种
-                    const data = await res.json();
-                    const rs = (data && data.result_set) || [];
-                    if (rs.length) {
-                        // 多候选（2026-11-28）：超大装配体（如 4YD9 血蓝蛋白 26 万原子）会撞
-                        // PDB_MAX_ATOMS 守卫 → 返回全部候选（去重），由调用方逐个尝试
-                        const hits = [];
-                        const seen = new Set();
-                        for (const h of rs) {
-                            if (!h.identifier) continue;
-                            const pdbId = att.stripEntity ? String(h.identifier).split('_')[0] : h.identifier;
-                            if (pdbId && !seen.has(pdbId)) { seen.add(pdbId); hits.push(pdbId); }
-                        }
-                        if (hits.length) return { pdbId: hits[0], hits, total: data.total_count };
+            const phraseJson = (text) => JSON.stringify({
+                query: { type: 'terminal', service: 'text', parameters: { attribute: ATTR, operator: 'contains_phrase', value: text } },
+                request_options: { results_content_type: ['experimental'], paginate: { start: 0, rows: 5 } },
+                return_type: 'entry'
+            });
+            const SPECIES_MOD = /^(human|bovine|mouse|rat|porcine|rabbit|yeast|chicken|horse|sheep|canine|feline|dog|pig|cow|monkey|zebrafish|drosophila|arabidopsis|ecoli|bacterial|viral)$/i;
+            // 名称变体：原词 + 复数→单数（2026-12-30：RCSB 对 histones 返回 204 空响应，
+            // 且 204 的空 body 旧代码 res.json() 抛错；单数 histone 正常命中）。多词只
+            // 还原最后一个词（human histones → human histone）。
+            const baseTokens = base.split(/\s+/).filter(Boolean);
+            const nameVariants = [baseTokens];
+            const lastTok = baseTokens[baseTokens.length - 1] || '';
+            if (/s$/i.test(lastTok) && !/ss$/i.test(lastTok) && lastTok.length > 4) {
+                const singLast = lastTok.replace(/s$/i, '');
+                if (singLast && singLast !== lastTok) nameVariants.push(baseTokens.slice(0, -1).concat(singLast));
+            }
+            const seenQueries = new Set();
+            for (const toks of nameVariants) {
+                const tokenSets = [toks];
+                const stripped = toks.filter(w => !SPECIES_MOD.test(w));
+                if (stripped.length && stripped.length < toks.length) tokenSets.push(stripped);
+                for (const ts of tokenSets) {
+                    const sig = ts.join(' ').toLowerCase();
+                    if (seenQueries.has(sig)) continue;
+                    seenQueries.add(sig);
+                    const attempts = [
+                        { json: queryJson(ts, 'polymer_entity'), stripEntity: true },
+                        { json: queryJson(ts, 'entry'), stripEntity: false },
+                        { json: phraseJson(ts.join(' ')), stripEntity: false }
+                    ];
+                    for (const att of attempts) {
+                        try {
+                            const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(15000) : undefined;
+                            const res = await fetch('https://search.rcsb.org/rcsbsearch/v2/query?json=' + encodeURIComponent(att.json), { signal: ctrl });
+                            if (res.status !== 200) continue;   // 204=无命中（空 body，旧代码 res.json() 抛错）/ 400=查询不合法 → 试下一种
+                            const raw = await res.text();
+                            if (!raw) continue;
+                            const data = JSON.parse(raw);
+                            const rs = (data && data.result_set) || [];
+                            if (rs.length) {
+                                // 多候选（2026-11-28）：超大装配体（如 4YD9 血蓝蛋白 26 万原子）会撞
+                                // PDB_MAX_ATOMS 守卫 → 返回全部候选（去重），由调用方逐个尝试
+                                const hits = [];
+                                const seen = new Set();
+                                for (const h of rs) {
+                                    if (!h.identifier) continue;
+                                    const pdbId = att.stripEntity ? String(h.identifier).split('_')[0] : h.identifier;
+                                    if (pdbId && !seen.has(pdbId)) { seen.add(pdbId); hits.push(pdbId); }
+                                }
+                                if (hits.length) return { pdbId: hits[0], hits, total: data.total_count };
+                            }
+                        } catch (e) { /* 网络失败试下一种 */ }
                     }
-                } catch (e) { /* 网络失败试下一种 */ }
+                }
             }
             return null;
         }
@@ -12503,34 +12546,76 @@ isOptimizing = false;
         // 命中 red algae 的 Polyubiquitin、一次命中人类 ISG15）→ 取 5 条本地打分：
         // 蛋白名与查询词精确分词匹配 > 人源 > 原始顺序。
         async function fetchUniProtAccession(nameEn) {
-            const q = String(nameEn || '').trim().toLowerCase();
-            if (!q) return null;
-            try {
-                const query = encodeURIComponent(`protein_name:${nameEn} AND reviewed:true`);
-                const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(15000) : undefined;
-                const res = await fetch('https://rest.uniprot.org/uniprotkb/search?format=json&fields=accession,id,protein_name,organism_name&size=5&query=' + query, { signal: ctrl });
-                if (!res.ok) return null;
-                const data = await res.json();
-                const results = (data && data.results) || [];
-                if (!results.length) return null;
-                const nameOf = (r) => (r.proteinDescription && r.proteinDescription.recommendedName
-                    && r.proteinDescription.recommendedName.fullName && r.proteinDescription.recommendedName.fullName.value) || '';
-                let best = null, bestScore = -1;
-                results.forEach((r, i) => {
-                    const nm = nameOf(r).toLowerCase();
-                    const words = nm.split(/[^a-z0-9]+/).filter(Boolean);
-                    let score = -i;   // 原始顺序兜底
-                    if (words.includes(q)) score += 10;                       // 名字里有独立的查询词
-                    if ((r.organism && r.organism.scientificName || '').toLowerCase().startsWith('homo sapiens')) score += 3;
-                    if (score > bestScore) { bestScore = score; best = r; }
-                });
-                if (!best || !best.primaryAccession) return null;
-                return {
-                    accession: best.primaryAccession,
-                    proteinName: nameOf(best),
-                    organism: (best.organism && best.organism.scientificName) || ''
-                };
-            } catch (e) { return null; }
+            const base = String(nameEn || '').trim();
+            if (!base) return null;
+            const nameOf = (r) => (r.proteinDescription && r.proteinDescription.recommendedName
+                && r.proteinDescription.recommendedName.fullName && r.proteinDescription.recommendedName.fullName.value) || '';
+            // 名称词表：推荐名 + 别名 + INN + 简称 + 基因名（2026-12-30）。RCSB 查不到时
+            // UniProt 的自由文本匹配会给出名称毫不相干的条目（实测 human growth hormone →
+            // Pachytene checkpoint protein 2 homolog / Secreted frizzled-related protein 4），
+            // 旧逻辑靠"人源 +3"选中第一条 → 弹出完全错误的蛋白。这里把别名也纳入匹配并
+            // 加最低相关度门槛（例：epoetin alfa 推荐名 Erythropoietin，但 INN = Epoetin）。
+            const wordListOf = (r) => {
+                const pd = r.proteinDescription || {};
+                const vals = [];
+                const add = (v) => { if (v && typeof v === 'string') vals.push(v); };
+                if (pd.recommendedName) { add(pd.recommendedName.fullName && pd.recommendedName.fullName.value); }
+                for (const k of ['alternativeNames', 'innNames', 'shortNames', 'submissionNames']) {
+                    for (const it of (pd[k] || [])) {
+                        if (typeof it === 'string') add(it);
+                        else { add(it && it.value); add(it && it.fullName && it.fullName.value); }
+                    }
+                }
+                for (const g of (r.genes || [])) {
+                    add(g && g.geneName && g.geneName.value);
+                    for (const sy of (g && g.synonyms) || []) add(sy && sy.value);
+                    for (const orf of (g && g.orfNames) || []) add(orf && orf.value);
+                }
+                const words = [];
+                for (const v of vals) for (const w of String(v).toLowerCase().split(/[^a-z0-9]+/)) if (w) words.push(w);
+                return words;
+            };
+            const GENERIC_Q = new Set(['protein', 'proteins', 'human', 'bovine', 'mouse', 'rat', 'porcine', 'rabbit', 'yeast', 'chicken', 'recombinant']);
+            // 复数名回退（2026-12-30）：histones 在 UniProt 无结果，单数 histone 有结果
+            const variants = [base];
+            if (/s$/i.test(base) && !/ss$/i.test(base) && base.length > 4) variants.push(base.slice(0, -1));
+            for (const variant of variants) {
+                try {
+                    const query = encodeURIComponent(`protein_name:${variant} AND reviewed:true`);
+                    const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(15000) : undefined;
+                    const res = await fetch('https://rest.uniprot.org/uniprotkb/search?format=json&fields=accession,id,protein_name,organism_name&size=5&query=' + query, { signal: ctrl });
+                    if (!res.ok) continue;
+                    const data = await res.json();
+                    const results = (data && data.results) || [];
+                    if (!results.length) continue;
+                    const qWords = variant.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+                    const qContent = qWords.filter(w => !GENERIC_Q.has(w));
+                    const qKey = qContent.length ? qContent : qWords;
+                    let best = null, bestScore = -1, bestRel = 0, bestFirst = false;
+                    results.forEach((r, i) => {
+                        const words = wordListOf(r);
+                        const hitWord = (w) => words.some(nw => nw === w || (w.length >= 4 && nw.includes(w)));
+                        let score = -i;   // 原始顺序兜底
+                        let matched = 0;
+                        for (const w of qKey) if (hitWord(w)) matched++;
+                        const rel = qKey.length ? matched / qKey.length : 0;
+                        const firstHit = qKey.length ? hitWord(qKey[0]) : false;
+                        score += 10 * rel;
+                        if ((r.organism && r.organism.scientificName || '').toLowerCase().startsWith('homo sapiens')) score += 3;
+                        if (score > bestScore) { bestScore = score; best = r; bestRel = rel; bestFirst = firstHit; }
+                    });
+                    // 最低相关度：首个主要查询词必须命中且总覆盖率 ≥ 50%（整批丢弃无关条目，
+                    // 宁可报未找到也不生成错蛋白——human growth hormone 曾因别名里的
+                    // "thyroid hormone" 命中 hormone 而半匹配到无关条目）。
+                    if (!best || !best.primaryAccession || bestRel < 0.5 || !bestFirst) continue;
+                    return {
+                        accession: best.primaryAccession,
+                        proteinName: nameOf(best),
+                        organism: (best.organism && best.organism.scientificName) || ''
+                    };
+                } catch (e) { /* 试下一个变体/放弃 */ }
+            }
+            return null;
         }
         window.__fetchUniProtAccession = fetchUniProtAccession;
 
@@ -12540,26 +12625,35 @@ isOptimizing = false;
             const acc = String(accession || '').trim().toUpperCase();
             if (!UNIPROT_ACC_RE.test(acc)) return { error: '无效的 UniProt accession: ' + accession };
             try {
-                const ctrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(30000) : undefined;
-                const res = await fetch(`https://alphafold.ebi.ac.uk/api/prediction/${acc}`, { signal: ctrl });
+                // 2026-12-30：API 元数据与 PDB 文件分开计时（旧实现共用一个 30s 信号——
+                // 大模型下载稍慢就被中止，且 API 慢时剩余时间不足会直接误伤下载）。
+                const apiCtrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(15000) : undefined;
+                const res = await fetch(`https://alphafold.ebi.ac.uk/api/prediction/${acc}`, { signal: apiCtrl });
                 if (!res.ok) return { error: `AlphaFold DB 无 ${acc} 的预测模型` };
                 const data = await res.json();
                 const rec = Array.isArray(data) ? data[0] : data;
                 if (!rec || !rec.pdbUrl) return { error: `AlphaFold DB 无 ${acc} 的预测模型` };
-                const res2 = await fetch(rec.pdbUrl, { signal: ctrl });
+                const dlCtrl = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(120000) : undefined;
+                const res2 = await fetch(rec.pdbUrl, { signal: dlCtrl });
                 if (!res2.ok) return { error: 'AlphaFold 模型文件下载失败 (HTTP ' + res2.status + ')' };
                 const text = await res2.text();
                 const struct = parsePDB(text, { proteinOnly: true, altLocFirst: true });
                 if (!struct) return { error: 'AlphaFold 模型无可用原子坐标' };
-                if (struct.atoms.length > PDB_MAX_ATOMS) {
-                    return { error: `预测结构过大（${struct.atoms.length} 原子，上限 ${PDB_MAX_ATOMS}），无法展示` };
-                }
-                return {
-                    ok: true, struct, model: rec.modelEntityId || ('AF-' + acc + '-F1'),
+                const meta = {
+                    model: rec.modelEntityId || ('AF-' + acc + '-F1'),
                     plddt: rec.globalMetricValue,
                     proteinName: rec.uniprotDescription || '',
                     organism: rec.organismScientificName || ''
                 };
+                if (struct.atoms.length > PDB_MAX_ATOMS) {
+                    // 超大预测模型（2026-12-30）：返回完整结构供调用方弹窗确认（不再直接判失败
+                    // → 旧流程被 generateFromInput 当成"无预测模型"，回落小分子管线报网络错误）。
+                    return Object.assign({
+                        ok: false, oversize: struct.atoms.length, struct,
+                        error: `预测结构过大（${struct.atoms.length} 原子，上限 ${PDB_MAX_ATOMS}），无法展示`
+                    }, meta);
+                }
+                return Object.assign({ ok: true, struct }, meta);
             } catch (e) {
                 return { error: 'AlphaFold DB 请求失败: ' + (e && e.message ? e.message : String(e)) };
             }
@@ -12572,18 +12666,28 @@ isOptimizing = false;
         async function generateFromProteinNameSearch(nameEn, label) {
             const q = String(nameEn || '').trim();
             if (!q) return { ok: false, error: '空名称' };
+            // AlphaFold 生成收尾（2026-12-30）：accession 直查 / UniProt 命中 / 超大结构
+            // 确认后三条路径统一写分子名、收起输入抽屉、toast 与来源日志（旧实现 UniProt
+            // 的超大确认分支只 generateFromPDB 就返回，漏了名称 / toast / 日志）。
+            const finishAlphaFold = (acc, af) => {
+                const n = generateFromPDB(af.struct);
+                setMoleculeName(label || q);
+                setInputPanelOpen(false);
+                showToast(`已生成 AlphaFold 预测结构 (${n} 原子 · AF ${acc}${af.plddt ? ' · pLDDT ' + af.plddt : ''})`, 3600);
+                console.log(`[分子来源] AlphaFold DB ${acc} · ${af.proteinName || ''} · ${af.organism || ''} · ${n} 原子`);
+                return { ok: true, source: 'alphafold', accession: acc, count: n };
+            };
             // ⓪ UniProt accession 直查（P01308 等）：跳过名称检索直接取 AlphaFold 模型
             if (UNIPROT_ACC_RE.test(q)) {
                 showToast('正在获取 AlphaFold 预测模型 ' + q + '…', 2400);
                 const af = await fetchAlphaFoldModelPDB(q);
-                if (af && af.ok) {
-                    const n = generateFromPDB(af.struct);
-                    setMoleculeName(label || q);
-                    setInputPanelOpen(false);
-                    showToast(`已生成 AlphaFold 预测结构 (${n} 原子 · AF ${q}${af.plddt ? ' · pLDDT ' + af.plddt : ''})`, 3600);
-                    console.log(`[分子来源] AlphaFold DB ${q} · ${af.proteinName || ''} · ${af.organism || ''} · ${n} 原子`);
-                    return { ok: true, source: 'alphafold', accession: q, count: n };
+                if (af && af.oversize) {
+                    // 超大预测模型（2026-12-30）：与 RCSB 一致，先弹确认，同意才生成
+                    const go = await confirmOversizedMolecule(label || q, af.oversize, PDB_MAX_ATOMS);
+                    if (!go) return { ok: false, cancelled: true, error: '已取消' };
+                    return finishAlphaFold(q, af);
                 }
+                if (af && af.ok) return finishAlphaFold(q, af);
                 return { ok: false, error: (af && af.error) || '未找到预测模型' };
             }
             // ① RCSB 搜索（实验结构优先）。多候选逐个尝试（2026-11-28）：超大装配体
@@ -12592,11 +12696,35 @@ isOptimizing = false;
             const hit = await searchRcsbPdbByName(q);
             if (hit) {
                 const tried = [];
-                for (const pdbId of (hit.hits || [hit.pdbId])) {
+                let candidates = (hit.hits || [hit.pdbId]).slice();
+                // 候选排序（2026-12-30）：RCSB 按文本相关度排序，常把巨型复合物排在前面
+                // （prothrombin → 13CM/13ER 2.2 万原子、catalase 前 8 条均超上限），旧逻辑
+                // 逐个弹「超大分子」确认，用户取消后直接得不到结构。这里并行查一次
+                // deposited_atom_count：不超上限的候选保持原相关度顺序优先尝试，超限的
+                // 排到后面并按规模升序（真要确认也是先确认最小的那个）。
+                if (candidates.length > 1) {
+                    try {
+                        const counts = await Promise.all(candidates.map(id => fetchRcsbAtomCount(id, 6000).catch(() => null)));
+                        const ranked = candidates.map((id, i) => ({ id, i, n: counts[i] }));
+                        ranked.sort((a, b) => {
+                            const ao = a.n != null && a.n > PDB_MAX_ATOMS;
+                            const bo = b.n != null && b.n > PDB_MAX_ATOMS;
+                            if (ao !== bo) return ao ? 1 : -1;
+                            if (ao && bo && a.n !== b.n) return a.n - b.n;
+                            return a.i - b.i;
+                        });
+                        candidates = ranked.map(x => x.id);
+                    } catch (e) { /* 查询失败保持原顺序 */ }
+                }
+                for (const pdbId of candidates) {
                     const pr = await generateFromProteinPDB(pdbId, label || q, { onOversized: (n) => confirmOversizedMolecule(label || q, n, PDB_MAX_ATOMS) });
                     if (pr.ok) {
                         console.log(`[分子来源] RCSB 搜索 "${q}" → ${pdbId} · ${pr.count} 原子`);
                         return { ok: true, source: 'rcsb', pdbId, count: pr.count };
+                    }
+                    if (pr.cancelled) {
+                        // 用户取消 = 取消整个生成（不再弹后续候选、也不落到 AlphaFold）
+                        return { ok: false, cancelled: true, error: pr.error || '已取消' };
                     }
                     tried.push(pdbId + '（' + (pr.error || '?') + '）');
                     console.warn('[RCSB 搜索] 候选 ' + pdbId + ' 失败，试下一个:', pr.error);
@@ -12610,19 +12738,10 @@ isOptimizing = false;
                 const af = await fetchAlphaFoldModelPDB(up.accession);
                 if (af && af.oversize) {
                     const go = await confirmOversizedMolecule(label || q, af.oversize, PDB_MAX_ATOMS);
-                    if (go) {
-                        const n = generateFromPDB(af.struct);
-                        return { ok: true, source: 'alphafold', accession: up.accession, count: n };
-                    }
+                    if (!go) return { ok: false, cancelled: true, error: '已取消' };
+                    return finishAlphaFold(up.accession, af);
                 }
-                if (af && af.ok) {
-                    const n = generateFromPDB(af.struct);
-                    setMoleculeName(label || q);
-                    setInputPanelOpen(false);
-                    showToast(`已生成 ${label || q} 的 AlphaFold 预测结构 (${n} 原子 · AF ${up.accession})`, 3600);
-                    console.log(`[分子来源] AlphaFold DB ${up.accession} · ${up.proteinName} · ${up.organism} · ${n} 原子`);
-                    return { ok: true, source: 'alphafold', accession: up.accession, count: n };
-                }
+                if (af && af.ok) return finishAlphaFold(up.accession, af);
                 console.warn('[AlphaFold] 无预测模型或获取失败:', af && af.error);
             }
             return { ok: false, error: '未找到蛋白结构' };
@@ -13090,6 +13209,14 @@ const ZH_NAME_FIX = {
             '维生素c': 'vitamin C', '维生素C': 'vitamin C', '维他命c': 'vitamin C',
             '维生素a': 'vitamin A', '维生素A': 'vitamin A',
             '血红蛋白a': 'hemoglobin',
+            // 2026-12-30 大分子检查修复：以下中文蛋白名 MyMemory 机器翻译会误译/乱译
+            // （组蛋白→histones 复数 RCSB 204、促红细胞生成素→Epoetin Alfa 药名、
+            // 人生长激素→Human Growth Hormone 但未匹配蛋白提示词 → 落入小分子管线），
+            // 修正表直连英文蛋白名，零延迟且术语准确。
+            '组蛋白': 'histone',
+            '凝血酶': 'thrombin',
+            '促红细胞生成素': 'erythropoietin', '促红素': 'erythropoietin',
+            '人生长激素': 'human growth hormone', '生长激素': 'growth hormone',
             '淀粉': 'starch', '纤维素': 'cellulose',
             '蔗糖': 'sucrose', '麦芽糖': 'maltose', '乳糖': 'lactose',
             '氨基酸': 'amino acid', '甘氨酸': 'glycine', '丙氨酸': 'alanine',
@@ -13154,6 +13281,8 @@ const ZH_NAME_FIX = {
             const trimmed = String(name).trim();
             // CAS 号（50-78-2）/ InChIKey 不含字母或形似结构：必须放行给在线解析（2026-12-30）
             if (CAS_NUMBER_RE.test(trimmed) || INCHIKEY_RE.test(trimmed.toUpperCase())) return null;
+            // 蛋白提示词（p53 / bcl-2 / bcl2 / p21 等含数字的蛋白名）不能被误判成 SMILES（2026-12-30）
+            if (PROTEIN_NAME_HINT_RE.test(trimmed)) return null;
             const hasCJK = /[\u4e00-\u9fff]/.test(name);
             const looksSmiles = !hasCJK && (
                 /[=#()]/.test(name) ||
@@ -16143,7 +16272,8 @@ function smilesToCondensed(smiles) {
                 const formulaLike = formulaCounts ? '' : (name || smiles);
                 const looksLikeDbId = !!formulaLike
                     && (UNIPROT_ACC_RE.test(formulaLike.trim()) || /^CHEMBL\d+$/i.test(formulaLike.trim())
-                        || CAS_NUMBER_RE.test(formulaLike.trim()) || INCHIKEY_RE.test(formulaLike.trim().toUpperCase()));
+                        || CAS_NUMBER_RE.test(formulaLike.trim()) || INCHIKEY_RE.test(formulaLike.trim().toUpperCase())
+                        || PROTEIN_NAME_HINT_RE.test(formulaLike.trim()));
                 if (formulaLike && !looksLikeDbId && !/[a-z=#()\[\]\\/@.%]/.test(formulaLike)) {
                     let isLegitSmiles = false;
                     try {
@@ -16189,6 +16319,7 @@ function smilesToCondensed(smiles) {
                 let isomericSmiles = '';   // 带立体标记的原始 SMILES（3D 源查询用，2026-11-27）
                 let usedName = false;
                 let used3D = false;
+                let proteinQuery = name;   // 在线蛋白检索用的英文查询（中文名会先翻译；兜底路径复用）
                 let finalCount = 0;
                 let resolvedCid = 0;
                 let largeMol = false;
@@ -16218,7 +16349,7 @@ function smilesToCondensed(smiles) {
                     // 检索 RCSB / UniProt+AlphaFold。必须在 PubChem 之前：PubChem 对
                     // 蛋白名经常返回无关小分子（实测 "ubiquitin" → C6H8O7 柠檬酸），
                     // 若等小分子管线跑完就永远轮不到蛋白路由。中文先翻译成英文再匹配。
-                    let proteinQuery = name;
+                    proteinQuery = name;
                     try {
                         if (/[\u4e00-\u9fff]/.test(name)) {
                             const en0 = await translateZhToEn(name);
@@ -16239,10 +16370,15 @@ function smilesToCondensed(smiles) {
                                 : `已从名称生成: ${name} (${onlineProt.count} 原子 · PDB ${onlineProt.pdbId})`, 3600);
                             return true;
                         }
-                        // 检索失败不中断：继续走小分子流程（accession 直查失败时提示更明确）
-                        if (UNIPROT_ACC_RE.test(name.trim())) {
-                            showToast(`UniProt ${name.trim()} 无预测模型或获取失败，已按小分子名称重试`, 3200);
+                        if (onlineProt && onlineProt.cancelled) {
+                            showToast('已取消生成', 2200);
+                            return false;
                         }
+                        // 蛋白路线失败不再回落小分子管线（2026-12-30）：旧实现把组蛋白 /
+                        // 促红细胞生成素 / 凝血酶等交给 PubChem / ChEMBL，误命中无关小分子
+                        // （315 / 132 / 541 原子）或拖到 30s+ 才报网络错误。明确报错并退出。
+                        showToast('蛋白质结构获取失败：' + ((onlineProt && onlineProt.error) || '未找到蛋白结构'), 4200);
+                        return false;
                     }
                     usedName = true;
                     // 天然产物优先（叶绿素/维生素B12/环糊精）：PubChem 无 3D 记录，
@@ -16278,7 +16414,7 @@ function smilesToCondensed(smiles) {
                         // not_found）；旧逻辑此时直接 toast 网络错误，Rubisco 这类不在蛋白关键字
                         // 表里的名字永远到不了 RCSB（旧版无 Wikidata 时返回 not_found 所以能生成）。
                         try {
-                            const onlineProt = await generateFromProteinNameSearch(name, name);
+                            const onlineProt = await generateFromProteinNameSearch(proteinQuery, name);
                             if (onlineProt && onlineProt.ok) {
                                 if (smilesInput) smilesInput.value = '';
                                 const _pf = document.getElementById('formula-input');
@@ -16290,6 +16426,10 @@ function smilesToCondensed(smiles) {
                                     ? `已生成: ${name} (${onlineProt.count} 原子 · AlphaFold ${onlineProt.accession})`
                                     : `已从名称生成: ${name} (${onlineProt.count} 原子 · PDB ${onlineProt.pdbId})`, 3600);
                                 return true;
+                            }
+                            if (onlineProt && onlineProt.cancelled) {
+                                showToast('已取消生成', 2200);
+                                return false;
                             }
                         } catch (e) { console.warn('[在线蛋白检索] 失败', e); }
                         showToast(r.error === 'network'
@@ -16335,7 +16475,7 @@ function smilesToCondensed(smiles) {
                 // 本地粗坐标管线必然塌缩 → 先试在线蛋白检索（RCSB 搜索 / AlphaFold）。
                 if (!used3D && usedName && resolvedCid) {
                     try {
-                        const onlineProt = await generateFromProteinNameSearch(name, name);
+                        const onlineProt = await generateFromProteinNameSearch(proteinQuery, name);
                         if (onlineProt && onlineProt.ok) {
                             if (smilesInput) smilesInput.value = '';
                             const _pf = document.getElementById('formula-input');
@@ -16347,6 +16487,10 @@ function smilesToCondensed(smiles) {
                                 ? `已生成: ${name} (${onlineProt.count} 原子 · AlphaFold ${onlineProt.accession})`
                                 : `已从名称生成: ${name} (${onlineProt.count} 原子 · PDB ${onlineProt.pdbId})`, 3600);
                             return true;
+                        }
+                        if (onlineProt && onlineProt.cancelled) {
+                            showToast('已取消生成', 2200);
+                            return false;
                         }
                     } catch (e) { console.warn('[在线蛋白检索] 失败', e); }
                 }
